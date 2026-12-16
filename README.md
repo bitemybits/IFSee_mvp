@@ -2,7 +2,7 @@
 
 **Export IFC4 from a saved Revit model, then check what landed in the file.** This Windows developer preview runs on one PC. It compares mapped Revit values with the exported IFC in SQLite and checks an optional IDS with IfcTester. It uses no account, database service or telemetry.
 
-> The add-in targets the .NET 8 builds of Revit 2025.0–2025.4 and 2026.0–2026.4. Live Revit export, installation and recovery need workstation testing. Use a disposable standalone project for the first run.
+> The add-in targets the .NET 8 builds of Revit 2025.0–2025.4 and 2026.0–2026.4. Live Revit export and recovery need workstation testing. Use a disposable standalone project for the first run.
 
 ## Try the checker without Revit
 
@@ -34,9 +34,13 @@ In the failing file, D-103 inherits **EI60** from the type but has its own **EI3
 
 Close the review window to run another export. **Settings** accepts a custom JSON profile and an optional local IDS. Start with [profile.json](profile.json). The example requests show additional length and serial number rules. Use a built-in parameter ID, a shared parameter GUID or `name:Exact parameter name`. Set `source` to `type` or `instance` and `assignment` to `type`, `instance` or `either`. Text comparison is exact. For lengths, specify `mm`, `cm` or `m` and an inclusive tolerance in the same unit.
 
+### If setup 0.1.0 could not read the add-in manifest
+
+If Revit reports a missing `__ASSEMBLY__`, close the warning and exit Revit. If the old setup is still open, cancel it and let it roll back. Close Revit, extract the new ZIP to a fresh folder and run **IFSeeSetup.exe**. Check that the wizard shows **0.1.1** or newer. Use the same Windows account as Revit. The installer updates IFSee’s own registration in place. Leave your other add-ins, settings and job folders intact. If setup fails, the latest IFSee setup log in `%TEMP%` contains the registration path and error.
+
 ## Get the Windows package
 
-Open [Windows preview](https://github.com/bitemybits/IFSee_mvp/actions/workflows/windows.yml), select a successful run and download **IFSeeSetup-windows-x64** under Artifacts. Extract the ZIP before running setup. The workflow keeps builds for 14 days. Use **Run workflow** on `main` for a fresh package.
+Open [Windows preview](https://github.com/bitemybits/IFSee_mvp/actions/workflows/windows.yml), select a successful run and download **IFSeeSetup-windows-x64** under Artifacts. Extract the ZIP before running setup. The workflow tests installation, repeat registration, the installed checker and uninstall using simulated Revit versions on Windows. It keeps builds for 14 days. Use **Run workflow** on `main` for a fresh package.
 
 ## Build on Windows x64
 

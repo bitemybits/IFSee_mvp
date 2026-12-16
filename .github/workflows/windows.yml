@@ -45,6 +45,10 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup --no-progress -y }
           ./packaging/build.ps1 -ApiRoot "$env:RUNNER_TEMP\refs" -Iscc $iscc
+      - name: Install, validate both Revit manifests and uninstall on Windows
+        env:
+          IFSEE_CI_RUNNER: ${{ runner.environment }}
+        run: ./tests/install.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: IFSeeSetup-windows-x64

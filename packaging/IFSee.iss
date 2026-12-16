@@ -2,7 +2,9 @@
 [Setup]
 AppId=com.bimthisway.ifsee
 AppName=IFSee
-AppVersion=0.1.0
+AppVersion=0.1.1
+VersionInfoVersion=0.1.1.0
+SetupLogging=yes
 AppPublisher=BIMTHISWAY
 DefaultDirName={localappdata}\Programs\BIMTHISWAY\IFSee
 PrivilegesRequired=lowest
@@ -73,13 +75,21 @@ end;
 procedure BindAssembly(Year: String);
 var
   Lines: TArrayOfString;
-  Dll: String;
-  I: Integer;
+  Manifest, Dll: String;
+  I, Replacements: Integer;
 begin
+  { CurrentFileName can still contain the literal userappdata constant. }
+  Manifest := ExpandConstant(CurrentFileName);
+  Log('Registering IFSee in ' + Manifest);
   Dll := ExpandConstant('{app}\') + Year + '\IFSee.dll';
+  if not FileExists(Dll) then RaiseException('Missing add-in assembly: ' + Dll);
   StringChangeEx(Dll, '&', '&amp;', True);
-  if not LoadStringsFromFile(CurrentFileName, Lines) then RaiseException('Cannot read the add-in manifest.');
+  if not LoadStringsFromFile(Manifest, Lines) then
+    RaiseException('Cannot read the add-in manifest: ' + Manifest);
+  Replacements := 0;
   for I := 0 to GetArrayLength(Lines) - 1 do
-    StringChangeEx(Lines[I], '__ASSEMBLY__', Dll, True);
-  if not SaveStringsToUTF8File(CurrentFileName, Lines, False) then RaiseException('Cannot register IFSee.');
+    Replacements := Replacements + StringChangeEx(Lines[I], '__ASSEMBLY__', Dll, True);
+  if Replacements <> 1 then RaiseException('Invalid add-in manifest: ' + Manifest);
+  if not SaveStringsToUTF8File(Manifest, Lines, False) then
+    RaiseException('Cannot write the add-in manifest: ' + Manifest);
 end;
