@@ -1,0 +1,15 @@
+{
+  "schema": "IFC4",
+  "rules": [
+    {
+      "id": "door-fire",
+      "category": "OST_Doors",
+      "parameter": "DOOR_FIRE_RATING",
+      "source": "type",
+      "ifcClass": "IfcDoor",
+      "pset": "Pset_DoorCommon",
+      "property": "FireRating",
+      "assignment": "either"
+    }
+  ]
+}

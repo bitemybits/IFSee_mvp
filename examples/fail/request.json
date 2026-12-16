@@ -1,0 +1,88 @@
+{
+  "format": 1,
+  "mode": "fresh",
+  "revision": {
+    "model": "Example.rvt",
+    "versionGuid": "505fa82a-c6e0-4fca-84d4-bddc454a83ca",
+    "saves": 42,
+    "fingerprint": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+    "revitBuild": "Synthetic sample",
+    "exporter": "IfcOpenShell 0.8.4"
+  },
+  "profile": {
+    "schema": "IFC4",
+    "rules": [
+      {
+        "id": "door-fire",
+        "category": "OST_Doors",
+        "parameter": "DOOR_FIRE_RATING",
+        "source": "type",
+        "ifcClass": "IfcDoor",
+        "pset": "Pset_DoorCommon",
+        "property": "FireRating",
+        "assignment": "either"
+      },
+      {
+        "id": "wall-width",
+        "category": "OST_Walls",
+        "parameter": "WALL_ATTR_WIDTH_PARAM",
+        "source": "type",
+        "ifcClass": "IfcWall",
+        "pset": "Example_Wall",
+        "property": "Width",
+        "assignment": "either",
+        "unit": "mm",
+        "tolerance": 0.1
+      },
+      {
+        "id": "pump-serial",
+        "category": "OST_MechanicalEquipment",
+        "parameter": "name:Serial Number",
+        "source": "instance",
+        "ifcClass": "IfcPump",
+        "pset": "Pset_ManufacturerOccurrence",
+        "property": "SerialNumber",
+        "assignment": "instance"
+      }
+    ]
+  },
+  "idsSha256": "183f6df25ed05a522489ace4679891a008c864095a9980ffca413e723fae77fc",
+  "expectations": [
+    {
+      "uniqueId": "bb262505-6a44-5fb7-b0d1-ce5befaf43d8-00001000",
+      "globalId": "2EcqtyMwjJ3B70uvSru88h",
+      "label": "D-102",
+      "ruleId": "door-fire",
+      "expected": "EI60"
+    },
+    {
+      "uniqueId": "099769bf-ce57-5b56-a660-432c7d27e568-00001001",
+      "globalId": "1T_TGG2uHKEgHo_LekUlQV",
+      "label": "D-103",
+      "ruleId": "door-fire",
+      "expected": "EI60"
+    },
+    {
+      "uniqueId": "3c55509e-3c95-57b6-83b2-7917ddcb71c2-00001002",
+      "globalId": "3_506ZilvJOuML5tP5_9b1",
+      "label": "W-204",
+      "ruleId": "wall-width",
+      "expected": 200
+    },
+    {
+      "uniqueId": "6da0cab7-69a5-5c92-bbfc-c913be58e839-00001003",
+      "globalId": "2T2otRfIfO4gU4LERiGteO",
+      "label": "P-12",
+      "ruleId": "pump-serial",
+      "expected": "SN-012"
+    },
+    {
+      "uniqueId": "2ab43c15-f703-5ce5-acb2-2a8715110c41-00001004",
+      "globalId": "0sfI8sRVDLhgcQsxxOzEDo",
+      "label": "D-104",
+      "ruleId": "door-fire",
+      "expected": null
+    }
+  ],
+  "timings": {}
+}

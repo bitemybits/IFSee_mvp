@@ -1,0 +1,3 @@
+# The request records the hash of the exact IDS bytes, including line endings.
+*.ids text eol=lf
+*.ifc text eol=lf

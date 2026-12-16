@@ -424,3 +424,18 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# IFSee local data and packaging
+.venv/
+*.rvt
+*.rfa
+*.ifc
+*.ids
+*.sqlite*
+report.json
+request.json
+!examples/*/model.ifc
+!examples/*/requirements.ids
+!examples/*/request.json
+/dist/
+/build/

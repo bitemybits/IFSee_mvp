@@ -1,0 +1,53 @@
+name: Windows preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test the checker and delivery safeguards
+        run: |
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests/delivery -c Release
+      - name: Get compile-only API references
+        run: |
+          $refs = Join-Path $env:RUNNER_TEMP 'refs'
+          foreach ($version in '2025.0.2','2026.0.4') {
+            $target = New-Item -Type Directory -Path "$refs\Revit $($version.Substring(0,4))" -Force
+            foreach ($api in 'revitapi','revitapiui') {
+              $id = "nice3point.revit.api.$api"
+              $zip = "$refs\$id.$version.zip"
+              Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.$version.nupkg" -OutFile $zip
+              Expand-Archive $zip "$zip.dir"
+              Copy-Item "$zip.dir\ref\net8.0\*.dll" $target.FullName
+            }
+          }
+      - name: Build both add-ins, smoke test the frozen checker and compile setup
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          ./packaging/build.ps1 -ApiRoot "$env:RUNNER_TEMP\refs" -Iscc $iscc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IFSeeSetup-windows-x64
+          path: artifacts/IFSeeSetup.exe
+          if-no-files-found: error
+          retention-days: 14

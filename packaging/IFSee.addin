@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>IFSee</Name>
+    <Assembly>__ASSEMBLY__</Assembly>
+    <AddInId>60c15abf-1992-4f03-a0c4-6e9f04390719</AddInId>
+    <FullClassName>IFSee.App</FullClassName>
+    <VendorId>com.bimthisway</VendorId>
+    <VendorDescription>BIMTHISWAY</VendorDescription>
+  </AddIn>
+</RevitAddIns>

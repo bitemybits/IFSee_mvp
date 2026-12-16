@@ -1,0 +1,21 @@
+<Window x:Class="IFSee.Preferences" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="IFSee settings" Width="550"
+ SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+ FontSize="14" Background="#F5F7F7" Foreground="#16282A">
+ <Window.Resources>
+  <Style TargetType="Button"><Setter Property="Padding" Value="12,6"/><Setter Property="Margin" Value="6,0,0,0"/></Style>
+  <Style TargetType="TextBox"><Setter Property="Padding" Value="6"/></Style>
+ </Window.Resources>
+ <StackPanel Margin="24">
+  <TextBlock FontWeight="SemiBold" FontSize="20" Text="IFC4 Reference View"/>
+  <TextBlock Margin="0,4,0,22" Text="Full model  /  Saved local project  /  Offline checks" Foreground="#43595A"/>
+  <TextBlock Text="Revit to IFC mapping (.json)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+  <DockPanel><Button DockPanel.Dock="Right" Click="BrowseProfile">Browse</Button><Button DockPanel.Dock="Right" Click="Reset">Default</Button><TextBox x:Name="Mapping" IsReadOnly="True"/></DockPanel>
+  <TextBlock Text="Information requirements (.ids)  ·  Optional" FontWeight="SemiBold" Margin="0,18,0,6"/>
+  <DockPanel><Button DockPanel.Dock="Right" Click="BrowseIds">Browse</Button><Button DockPanel.Dock="Right" Click="Clear">Clear</Button><TextBox x:Name="Ids" IsReadOnly="True"/></DockPanel>
+  <TextBlock Margin="0,22,0,0" TextWrapping="Wrap" Text="Background export is disabled in this preview. The checker runs locally after the IFC is ready."/>
+  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+   <Button IsCancel="True">Cancel</Button><Button IsDefault="True" Click="Save" FontWeight="SemiBold">Save settings</Button>
+  </StackPanel>
+ </StackPanel>
+</Window>
