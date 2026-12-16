@@ -20,6 +20,10 @@ function Invoke-Setup([string]$Executable, [string]$Label) {
     $proc = Start-Process -FilePath $Executable -Wait -PassThru -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`""
     )
+    if (Test-Path $log) {
+        Select-String -LiteralPath $log -Pattern 'Detected supported Revit|Preparing registration|IFSee[.]addin|IFSee[.]dll' |
+            ForEach-Object { Write-Host $_.Line }
+    }
     if ($proc.ExitCode -ne 0) {
         if (Test-Path $log) { Get-Content -LiteralPath $log -Tail 35 }
         throw "$Label failed with exit code $($proc.ExitCode)"
@@ -51,6 +55,8 @@ foreach ($year in $versions) {
         $entry = $manifest.RevitAddIns.AddIn
         if ($entry.Assembly -ne $dll -or $entry.FullClassName -ne 'IFSee.App' -or
             $entry.Type -ne 'Application' -or !(Test-Path -LiteralPath $dll -PathType Leaf)) {
+            Write-Host "Expected $dll (exists: $(Test-Path -LiteralPath $dll))"
+            Write-Host $manifest.OuterXml
             throw "Invalid registration in $file"
         }
         Write-Host "Verified Revit $target registration: $file -> $dll"

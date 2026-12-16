@@ -18,15 +18,16 @@ OutputBaseFilename=IFSeeSetup
 SolidCompression=yes
 
 [Files]
+Source: "IFSee.addin"; Flags: dontcopy
 Source: "{#Stage}\IFSeeChecker\*"; DestDir: "{app}\checker"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\profile.json"; DestDir: "{app}"; Flags: ignoreversion
 #ifdef For2025
 Source: "{#Stage}\2025\IFSee.dll"; DestDir: "{app}\2025"; Flags: ignoreversion; Check: Supported(2025)
-Source: "IFSee.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2025"; Flags: ignoreversion; Check: Supported(2025); AfterInstall: BindAssembly('2025')
+Source: "{tmp}\IFSee-2025.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2025"; DestName: "IFSee.addin"; ExternalSize: 512; Flags: external ignoreversion; Check: Supported(2025)
 #endif
 #ifdef For2026
 Source: "{#Stage}\2026\IFSee.dll"; DestDir: "{app}\2026"; Flags: ignoreversion; Check: Supported(2026)
-Source: "IFSee.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2026"; Flags: ignoreversion; Check: Supported(2026); AfterInstall: BindAssembly('2026')
+Source: "{tmp}\IFSee-2026.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2026"; DestName: "IFSee.addin"; ExternalSize: 512; Flags: external ignoreversion; Check: Supported(2026)
 #endif
 
 [Code]
@@ -48,6 +49,7 @@ begin
          FileExists(AddBackslash(Dir) + 'Revit.exe') then Break;
   Result := GetVersionComponents(AddBackslash(Dir) + 'Revit.exe', Major, Minor, Revision, Build)
             and (Major = Year - 2000) and (Minor < 5);
+  if Result then Log('Detected supported Revit in ' + Dir);
 end;
 
 function InitializeSetup(): Boolean;
@@ -72,24 +74,40 @@ begin
     'The installer will register IFSee for these detected releases.' + Targets;
 end;
 
-procedure BindAssembly(Year: String);
+{ The live Addins folder must never receive a template, even on interrupted setup. }
+procedure StageManifest(Year: String);
 var
   Lines: TArrayOfString;
-  Manifest, Dll: String;
+  Template, Manifest, Dll: String;
   I, Replacements: Integer;
 begin
-  { CurrentFileName can still contain the literal userappdata constant. }
-  Manifest := ExpandConstant(CurrentFileName);
-  Log('Registering IFSee in ' + Manifest);
+  Template := ExpandConstant('{tmp}\IFSee.addin');
+  Manifest := ExpandConstant('{tmp}\IFSee-') + Year + '.addin';
   Dll := ExpandConstant('{app}\') + Year + '\IFSee.dll';
-  if not FileExists(Dll) then RaiseException('Missing add-in assembly: ' + Dll);
+  Log('Preparing registration for ' + Dll);
   StringChangeEx(Dll, '&', '&amp;', True);
-  if not LoadStringsFromFile(Manifest, Lines) then
-    RaiseException('Cannot read the add-in manifest: ' + Manifest);
+  if not LoadStringsFromFile(Template, Lines) then
+    RaiseException('Cannot read the registration template: ' + Template);
   Replacements := 0;
   for I := 0 to GetArrayLength(Lines) - 1 do
     Replacements := Replacements + StringChangeEx(Lines[I], '__ASSEMBLY__', Dll, True);
-  if Replacements <> 1 then RaiseException('Invalid add-in manifest: ' + Manifest);
+  if Replacements <> 1 then RaiseException('Invalid registration template: ' + Template);
   if not SaveStringsToUTF8File(Manifest, Lines, False) then
-    RaiseException('Cannot write the add-in manifest: ' + Manifest);
+    RaiseException('Cannot prepare the add-in manifest: ' + Manifest);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  try
+    ExtractTemporaryFile('IFSee.addin');
+#ifdef For2025
+    StageManifest('2025');
+#endif
+#ifdef For2026
+    StageManifest('2026');
+#endif
+  except
+    Result := GetExceptionMessage;
+  end;
 end;
