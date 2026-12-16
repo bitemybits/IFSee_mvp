@@ -77,6 +77,7 @@ def compare(db: sqlite3.Connection, model, request: dict) -> list[dict]:
             gid, key, data["ifcClass"], data["instance"], data["type"],
             data["instanceUnit"], data["typeUnit"], data.get("problem")))
 
+    db.create_function("blank", 1, lambda v: v is None or not str(v).strip(), deterministic=True)
     db.create_function("matches", 5, _equal, deterministic=True)
     db.executescript("""
         CREATE TABLE checks AS
@@ -91,7 +92,7 @@ def compare(db: sqlite3.Connection, model, request: dict) -> list[dict]:
           ORDER BY s.rowid
         )
         SELECT *,
-          CASE WHEN expected IS NULL OR trim(expected)='' THEN 'Blank source'
+          CASE WHEN blank(expected) THEN 'Blank source'
                WHEN problem IS NOT NULL THEN 'Review IFC'
                WHEN actual IS NULL THEN 'Missing IFC property'
                WHEN assignment!='either' AND assignment!=level THEN 'Wrong assignment'

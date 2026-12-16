@@ -66,6 +66,13 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual((rows["P-12"]["valueOk"], rows["P-12"]["assignmentOk"]), (1, 0))
         self.assertEqual({r["globalId"] for r in report["idsIssues"]}, {door["globalId"], rows["D-104"]["globalId"]})
 
+    def test_matching_whitespace_never_passes(self):
+        self.ids.unlink()
+        self.data["idsSha256"] = None
+        self.data["expectations"][3]["expected"] = "\t"
+        self.ifc.write_bytes(self.ifc.read_bytes().replace(b"SN-012", b"\t"))
+        self.assertEqual(self.verify("issues")["checks"][3]["result"], "Blank source")
+
     def test_ids_can_block_faithfully_exported_values(self):
         self.ids.write_bytes(self.ids.read_bytes().replace(b"EI60", b"EI90"))
         self.data["idsSha256"] = sha256(self.ids.read_bytes()).hexdigest()

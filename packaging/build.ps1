@@ -55,11 +55,18 @@ try {
         $job = "$stage\$case"
         New-Item -ItemType Directory -Path $job | Out-Null
         Copy-Item "examples\$case\model.ifc", "examples\$case\request.json", "examples\$case\requirements.ids" $job
-        & "$stage\IFSeeChecker\IFSeeChecker.exe" $job
-        Assert-ExitCode ([int]($case -eq 'fail'))
+        # Reproduce the sharing mode of the modeless review window on Windows.
+        $lock = [IO.File]::OpenRead("$job\model.ifc")
+        try {
+            & "$stage\IFSeeChecker\IFSeeChecker.exe" $job
+            Assert-ExitCode ([int]($case -eq 'fail'))
+        } finally { $lock.Dispose() }
         $report = Get-Content -LiteralPath "$job\report.json" -Raw -Encoding UTF8 | ConvertFrom-Json
         $expectedStatus = if ($case -eq 'pass') { 'verified' } else { 'issues' }
-        if ($report.status -ne $expectedStatus) { throw "Unexpected $case report." }
+        $hash = (Get-FileHash "$job\model.ifc" -Algorithm SHA256).Hash
+        if ($report.status -ne $expectedStatus -or $report.sha256 -ne $hash -or $report.checks.Count -ne 5) {
+            throw "Unexpected $case report."
+        }
     }
 
     & $Iscc @defines "$PSScriptRoot\IFSee.iss"

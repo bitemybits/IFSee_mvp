@@ -24,6 +24,7 @@ public partial class Review : Window, IExternalEventHandler
     private readonly Settings settings;
     private readonly Profile profile;
     private readonly string dir;
+    private readonly FileStream workingIfc;
     private readonly ExternalEvent approval;
     private readonly CancellationTokenSource stop = new();
     private string? destination, idsHash, modelHash, reportHash;
@@ -38,10 +39,12 @@ public partial class Review : Window, IExternalEventHandler
         profile = mapping;
         dir = folder;
         approval = ExternalEvent.Create(this);
+        // Deny edits and replacement from the moment the working file is offered.
+        workingIfc = File.OpenRead(Path.Combine(dir, "model.ifc"));
         ModelInfo.Text = $"{Path.GetFileName(rev.Model)}    /    Save {rev.Saves}    /    IFC4 Reference View";
         Status.Text = "IFC ready  ·  Unverified";
         Summary.Text = "Checking the exported file locally. You can keep working in Revit.";
-        Closed += (_, _) => { closed = true; stop.Cancel(); approval.Dispose(); };
+        Closed += (_, _) => { closed = true; stop.Cancel(); workingIfc.Dispose(); approval.Dispose(); };
     }
 
     // Run only file and process operations off the Revit thread.
@@ -49,7 +52,6 @@ public partial class Review : Window, IExternalEventHandler
         List<Expectation> expectations, bool reuse, object timings, CancellationToken token)
     {
         string model = Path.Combine(dir, "model.ifc"), request = Path.Combine(dir, "request.json");
-        using var hold = File.OpenRead(model);
         if (settings.IdsPath != null)
         {
             string ids = Path.Combine(dir, "requirements.ids");
@@ -104,6 +106,11 @@ public partial class Review : Window, IExternalEventHandler
                 string Field(string key) => c.GetProperty(key).ToString();
                 string Value(string key, string unit) => c.GetProperty(key).ValueKind == JsonValueKind.Null
                     ? "—" : (Field(key) + " " + Field(unit)).TrimEnd();
+                if (rows.Count >= expectations.Count ||
+                    expectations[rows.Count].GlobalId != Field("globalId") ||
+                    expectations[rows.Count].UniqueId != Field("uniqueId") ||
+                    expectations[rows.Count].RuleId != Field("ruleId"))
+                    throw new InvalidDataException("The reported element or rule differs from the capture.");
                 labels[Field("globalId")] = Field("label");
                 rows.Add(new(Field("label"), Field("target"), Value("expected", "unit"), Value("type", "typeUnit"),
                     Value("instance", "instanceUnit"), Field("result"), Field("detail"), Field("globalId")));
@@ -116,7 +123,7 @@ public partial class Review : Window, IExternalEventHandler
                     "", "", "", "IDS failure", item.GetProperty("message").ToString(), id));
             }
             int issues = rows.Count(r => r.Result != "Match");
-            Table.ItemsSource = rows;
+            UpdateRows();
             Summary.Text = $"{count} property checks   /   {issues} total issues   /   IDS {ids}";
             Timing.Text += $"   ·   Checked in {report.GetProperty("verificationMs").GetInt64() / 1000.0:0.00} s";
             if (status == "issues" && result.ExitCode == 1)
@@ -125,7 +132,8 @@ public partial class Review : Window, IExternalEventHandler
                 return;
             }
             if (status != "verified" || result.ExitCode != 0 || issues != 0 || count == 0 ||
-                count != expectations.Count || ids != (idsHash == null ? "not requested" : "passed"))
+                count != expectations.Count || report.GetProperty("issueCount").GetInt32() != 0 ||
+                ids != (idsHash == null ? "not requested" : "passed"))
                 throw new InvalidDataException("Required checks did not complete.");
             modelHash = result.Model;
             reportHash = Convert.ToHexString(SHA256.HashData(result.Bytes)).ToLowerInvariant();
@@ -145,7 +153,9 @@ public partial class Review : Window, IExternalEventHandler
         Approve.IsEnabled = false;
     }
 
-    private void Filter(object sender, RoutedEventArgs e) =>
+    private void Filter(object sender, RoutedEventArgs e) => UpdateRows();
+
+    private void UpdateRows() =>
         Table.ItemsSource = Issues.IsChecked == true ? rows.Where(r => r.Result != "Match") : rows;
 
     private void Cancel(object sender, RoutedEventArgs e)

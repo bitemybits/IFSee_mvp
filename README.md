@@ -14,7 +14,7 @@ python -m checker.main examples/pass
 python -m checker.main examples/fail
 ```
 
-Each sample contains an actual IFC4 file, a synthetic Revit capture in `request.json` and a small IDS. Open the generated `report.json` in the sample folder. The second command that checks an IFC intentionally exits with code 1.
+Each sample contains an actual IFC4 file, a synthetic Revit capture in `request.json` and a small IDS. Open the generated `report.json` in the sample folder. The failing sample intentionally exits with code 1.
 
 | Sample | Property checks | IDS | Exit |
 | --- | --- | --- | --- |
@@ -33,6 +33,10 @@ In the failing file, D-103 inherits **EI60** from the type but has its own **EI3
 5. After a pass, select **Approve & save pair** and choose a parent folder on a local drive. IFSee rechecks the active revision and settings, verifies both copies and renames the staging folder to a new revision-stamped directory containing `model.ifc` and `report.json`. Earlier deliveries are untouched.
 
 Close the review window to run another export. **Settings** accepts a custom JSON profile and an optional local IDS. Start with [profile.json](profile.json). The example requests show additional length and serial number rules. Use a built-in parameter ID, a shared parameter GUID or `name:Exact parameter name`. Set `source` to `type` or `instance` and `assignment` to `type`, `instance` or `either`. Text comparison is exact. For lengths, specify `mm`, `cm` or `m` and an inclusive tolerance in the same unit.
+
+## Get the Windows package
+
+Open [Windows preview](https://github.com/bitemybits/IFSee_mvp/actions/workflows/windows.yml), select a successful run and download **IFSeeSetup-windows-x64** under Artifacts. Extract the ZIP before running setup. The workflow keeps builds for 14 days. Use **Run workflow** on `main` for a fresh package.
 
 ## Build on Windows x64
 
@@ -61,4 +65,4 @@ python -m unittest discover -s tests -v
 dotnet run --project tests/delivery -c Release
 ```
 
-On a test workstation, export twice, confirm matching file hashes and inspect `mode` and `timings` in both reports. Change only the IDS, save a new revision during a check, stop the checker, change a working file before approval and try an unwritable destination. Confirm stale or damaged results never reach an approved folder. Reopen the pair in an independent IFC reader and compare the report's `sha256` with `Get-FileHash .\model.ifc -Algorithm SHA256`. Record the exact Revit and exporter builds before claiming compatibility.
+On a test workstation, export twice, confirm matching file hashes and inspect `mode` and `timings` in both reports. Change only the IDS, save a new revision during a check, stop the checker, try modifying the locked IFC and then edit the report before approval and try an unwritable destination. Confirm stale or damaged results never reach an approved folder. Reopen the pair in an independent IFC reader and compare the report's `sha256` with `Get-FileHash .\model.ifc -Algorithm SHA256`. Record the exact Revit and exporter builds before claiming compatibility.
