@@ -33,6 +33,8 @@ public sealed class App : IExternalApplication
             { ToolTip = "Export a saved IFC4 model and check its properties and optional IDS locally." });
         panel.AddItem(new PushButtonData("IFSee.Settings", "Settings", dll, typeof(SettingsCommand).FullName)
             { ToolTip = "Choose a mapping profile and optional IDS file." });
+        panel.AddItem(new PushButtonData("IFSee.Experimental", "Experimental IFC Probe", dll, typeof(IncrementalProbe).FullName)
+            { ToolTip = "Research only: export selected IDs plus a full reference IFC." });
         return Result.Succeeded;
     }
 

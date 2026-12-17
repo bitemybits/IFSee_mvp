@@ -142,7 +142,7 @@ internal static class Native
         throw new InvalidDataException($"Unsupported parameter type or units for {rule.Id} on {owner.Id}.");
     }
 
-    private static string Compress(Guid guid)
+    internal static string Compress(Guid guid)
     {
         const string alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
         var bits = BinaryPrimitives.ReadUInt128BigEndian(guid.ToByteArray(bigEndian: true));
