@@ -66,3 +66,14 @@
   .ifv button.ifv-solo,.ifv button.ifv-props{flex:1 0 0;display:inline-flex;width:auto;height:26px;border-radius:5px;font-size:11px}
   .ifv button.ifv-props{background:#eff4f7}
 }
+
+.ifv-filter{position:absolute;top:63px;left:14px;display:grid;gap:10px;width:min(241px,calc(100% - 28px));max-height:calc(100% - 78px);overflow:auto;padding:13px;background:var(--glass);border:1px solid var(--border);border-radius:10px;box-shadow:var(--float)}
+.ifv-filter label{display:grid;gap:4px;color:var(--muted);font:600 11px/1.25 system-ui,sans-serif;min-width:0}
+.ifv-filter :is(select,input){width:100%;border:1px solid var(--border);border-radius:6px;height:31px;padding:0 7px;background:var(--paper);color:var(--ink);font:400 12px system-ui,sans-serif}
+.ifv-filter>div{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-variant-numeric:tabular-nums}
+.ifv-filter button{width:auto;height:25px;color:var(--teal);padding:0 7px;background:var(--wash)}
+.ifv:has(.ifv-filter:not([hidden])) .ifv-scale{display:none}
+@container(max-width:450px){
+  .ifv:has(.ifv-filter:not([hidden])) .ifv-section{display:none}
+  .ifv-tools button{width:28px}
+}

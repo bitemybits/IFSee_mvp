@@ -13,8 +13,8 @@ foreach ($name in 'runtime\python.exe','app\ifsee\__main__.py','app\ifsee\__init
     }
 }
 $version = [IO.File]::ReadAllText([string](Join-Path $root 'app\ifsee\__init__.py'))
-if (-not $version.Contains('0.6.0-preview.1')) {
-    throw 'La riparazione si applica solo alla versione IFSee Sync 0.6.0-preview.1.'
+if (-not $version.Contains('0.6.1-preview.1')) {
+    throw 'La riparazione si applica solo alla versione IFSee Sync 0.6.1-preview.1.'
 }
 if (-not $Years) {
     $Years = @(foreach ($y in '2025','2026') {
@@ -35,4 +35,4 @@ try {
 } finally {
     $guard.Dispose()
 }
-Write-Host 'IFSee Sync Capture 0.6 | Registrazione completata. Ora puoi riaprire Revit e scegliere Moduli aggiuntivi > Strumenti esterni > IFSee Sync.'
+Write-Host 'IFSee Sync 0.6.1 | Registrazione completata. Riapri Revit e scegli Moduli aggiuntivi > IFSee > Sync o Sync CUDA.'

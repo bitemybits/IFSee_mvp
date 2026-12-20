@@ -19,10 +19,13 @@ def fixture(folder, version):
     names = set(update.REQUIRED)
     if version != update.PREVIOUS[0]:
         names.update({'ifsee/fields.py', 'ifsee/progress.py'})
-    if version in (update.PREVIOUS[2], update.NEW):
+    if version in (*update.PREVIOUS[2:], update.NEW):
         names.update({'ifsee/mesh.py', 'ifsee/mapping.py', 'ifsee/background.py'})
+    if version in (update.PREVIOUS[3], update.NEW):
+        names.add(update.MESH)
     if version == update.NEW:
-        names.update([update.MESH, *update.BRIDGES.values()])
+        names.update([update.CONVERT, "ifsee/accelerator.py", *update.BRIDGES.values()])
+        names.update(update.VIEWER + "/" + f for f in ("viewer.js", "worker.mjs", "module.wasm", "NOTICE.txt"))
     for name in names:
         p = folder/name
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -43,6 +46,7 @@ class UpdateTest(unittest.TestCase):
         fixture(self.live, "0.4.0-preview.1")
         fixture(self.payload, update.NEW)
         (self.payload/'ifsee/additional.py').write_bytes(b'# new module')
+        (self.payload/update.RIBBON).write_bytes((Path(__file__).resolve().parents[2]/update.RIBBON).read_bytes())
         self.manifest()
         self.new_app = {k:v for k,v in files(self.payload).items() if not k.startswith("bridge/")}
         for name in ['app/profile.json', 'app/licenses/NOTICE', 'profile.json', 'start.cmd',
@@ -78,6 +82,164 @@ class UpdateTest(unittest.TestCase):
             <FullClassName>IFSee.Sync.CaptureCommand</FullClassName>
             <Assembly>{path}</Assembly></AddIn></RevitAddIns>""", encoding="utf8")
         return manifest
+
+    def test_060_upgrade_adds_only_companion_and_restores_exact_prior_state(self):
+        fixture(self.live, "0.6.0-preview.1")
+        original_app = files(self.live)
+        registered = self.register("2025")
+        registration = registered.read_bytes()
+        untouched = self.untouched()
+        self.apply()
+        self.assertEqual(files(self.live), original_app | self.new_app)
+        self.assertEqual(registered.read_bytes(), registration)
+        companion = registered.with_name(Path(update.RIBBON).name)
+        document = update.entry(companion, "Application", update.RIBBON_ID, "Ribbon")
+        self.assertEqual(document.findtext("AddIn/Assembly"), str(self.root/update.BRIDGES["2025"]))
+        self.assertFalse(update.addins("2026").exists())
+        self.apply("rollback")
+        self.assertFalse(companion.exists())
+        self.assertEqual(registered.read_bytes(), registration)
+        self.assertEqual(files(self.live), original_app)
+        self.assertEqual(self.untouched(), untouched)
+
+    def test_060_source_install_without_optional_validator(self):
+        fixture(self.live, "0.6.0-preview.1")
+        (self.live/update.MESH).unlink()
+        original = files(self.live)
+        self.apply()
+        self.assertIn(update.MESH, files(self.live))
+        self.apply("rollback")
+        self.assertEqual(files(self.live), original)
+
+    def test_foreign_or_modified_ribbon_is_never_overwritten_or_removed(self):
+        companion = self.register("2026").with_name(Path(update.RIBBON).name)
+        foreign = b"<different/>"
+        companion.write_bytes(foreign)
+        before = files(self.root)
+        with self.assertRaisesRegex(RuntimeError, "Existing ribbon"):
+            self.apply()
+        self.assertEqual(before, files(self.root))
+        self.assertEqual(companion.read_bytes(), foreign)
+        companion.unlink()
+        self.apply()
+        companion.write_bytes(foreign)
+        installed = files(self.root)
+        with self.assertRaisesRegex(RuntimeError, "Ribbon registration changed"):
+            self.apply("rollback")
+        self.assertEqual(installed, files(self.root))
+        self.assertEqual(companion.read_bytes(), foreign)
+
+    def test_repair_reformatted_manifest_rolls_back_and_undo_preserves_bytes(self):
+        companion = self.register("2026").with_name(Path(update.RIBBON).name)
+        self.apply()
+        xml = update.ElementTree.parse(companion)
+        update.ElementTree.indent(xml, space="    ")
+        body = update.ElementTree.tostring(xml.getroot(), encoding="unicode")
+        repaired = ('<?xml version="1.0" encoding="UTF-8"?>\r\n' + body.replace("\n", "\r\n")).encode("utf-8-sig")
+        self.assertNotEqual(companion.read_bytes(), repaired)
+        companion.write_bytes(repaired)
+        rename = Path.rename
+        def fail_commit(path, target):
+            if path.parent.name == "incoming" and target == self.live:
+                raise PermissionError("locked app")
+            return rename(path, target)
+        with patch.object(Path,"rename",fail_commit), self.assertRaises(PermissionError):
+            self.apply("rollback")
+        self.assertEqual(companion.read_bytes(), repaired)
+        self.apply("rollback")
+        self.assertFalse(companion.exists())
+        self.assertEqual(files(self.live), self.original)
+
+    def test_modified_fields_or_extra_ribbon_nodes_disallow_removal(self):
+        companion = self.register("2026").with_name(Path(update.RIBBON).name)
+        self.apply()
+        original = companion.read_bytes()
+        installed = files(self.root)
+        for old, changed in [(b"Application", b"Command"), (b"IFSee.Sync.Ribbon", b"IFSee.Sync.Other"),
+                             (update.RIBBON_ID.encode(), b"other"), (b"IFSee.Sync.dll", b"Other.dll"),
+                             (b"BTWY", b"NEW"), (b"<Name>", b'<Name attr="1">'),
+                             (b"</AddIn>", b"<Extra/></AddIn>"), (b"<Name>", b"<!--new--><Name>"),
+                             (b"<RevitAddIns>", b"<!DOCTYPE RevitAddIns><RevitAddIns>"),
+                             (b"</AddIn>", b"")]:
+            with self.subTest(change=changed):
+                altered = original.replace(old, changed)
+                self.assertNotEqual(original, altered)
+                companion.write_bytes(altered)
+                with self.assertRaisesRegex(RuntimeError, "Ribbon registration changed"):
+                    self.apply("rollback")
+                self.assertEqual(companion.read_bytes(), altered)
+                self.assertEqual(files(self.root), installed)
+
+    def test_live_optional_asset_loss_does_not_block_rollback(self):
+        for name in [update.MESH, update.CONVERT, update.VIEWER + "/viewer.js", update.VIEWER + "/NOTICE.txt"]:
+            with self.subTest(name=name):
+                self.apply()
+                (self.live/name).unlink()
+                self.apply("rollback")
+                self.assertEqual(files(self.live), self.original)
+
+    def test_quarantine_recovery_keeps_version_core_and_backup_checks(self):
+        self.apply()
+        (self.live/update.CONVERT).unlink()
+        marker = self.live/"ifsee/__init__.py"
+        correct = marker.read_bytes()
+        marker.write_bytes(b'__version__ = "0.7.0"')
+        with self.assertRaisesRegex(RuntimeError, "Expected Sync"):
+            self.apply("rollback")
+        marker.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Incomplete app"):
+            self.apply("rollback")
+        marker.write_bytes(correct)
+        core = self.live/"ifsee/accelerator.py"
+        module = core.read_bytes()
+        core.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Incomplete app"):
+            self.apply("rollback")
+        core.write_bytes(module)
+        (self.backup/"ifsee/native.py").write_bytes(b"changed")
+        installed = files(self.root)
+        with self.assertRaisesRegex(RuntimeError, "Damaged backup"):
+            self.apply("rollback")
+        self.assertEqual(files(self.root), installed)
+
+    def test_orphan_ribbon_during_recovery_and_partial_install(self):
+        first = self.register("2025").with_name(Path(update.RIBBON).name)
+        second = self.register("2026").with_name(Path(update.RIBBON).name)
+        before = self.untouched()
+        write = update.ribbon_write
+        def fail_second(path, prior, new):
+            if path == second:
+                raise PermissionError("Locked ribbon file")
+            write(path, prior, new)
+        with patch.object(update, "ribbon_write", side_effect=fail_second), self.assertRaises(PermissionError):
+            self.apply()
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(before, self.untouched())
+        self.assertEqual(self.original, files(self.live))
+        self.apply()
+        first.unlink()
+        self.live.rename(self.package.parent/"interrupted")
+        self.apply("rollback")
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(before, self.untouched())
+        self.assertEqual(self.original, files(self.live))
+
+    def test_offline_assets_and_companion_are_required(self):
+        for name in [update.RIBBON, update.VIEWER + "/viewer.js", update.VIEWER + "/NOTICE.txt"]:
+            source = self.payload/name
+            data = source.read_bytes()
+            source.unlink()
+            self.manifest()
+            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                self.apply()
+            source.write_bytes(data)
+        (self.payload/update.VIEWER/"other.exe").write_bytes(b"unexpected")
+        self.manifest()
+        with self.assertRaisesRegex(RuntimeError, "Unexpected package file"):
+            self.apply()
+        self.assertEqual(self.original, files(self.live))
 
     def test_upgrade_050_registered_only(self):
         fixture(self.live, "0.5.0-preview.1")
@@ -199,7 +361,8 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse(self.backup.exists())
 
     def test_new_modules_are_required_even_with_consistent_manifest(self):
-        for name in ("progress.py", "fields.py", "mesh.py", "mapping.py", "background.py", "ifsee_mesh.dll"):
+        for name in ("progress.py", "fields.py", "mesh.py", "mapping.py", "background.py", "ifsee_mesh.dll",
+                     "ifsee_convert.dll", "accelerator.py"):
             with self.subTest(module=name):
                 module = self.payload/"ifsee"/name
                 before = module.read_bytes()

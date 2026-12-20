@@ -131,11 +131,15 @@ try {
   var model=new Document{PathName="Incremental.rvt",Elements={first,second,type}};
   string receipt=Path.Combine(receipts.FullName,ModelInfo.Identity(model).Id+".txt");
   int captureNumber=0;
-  Dictionary<string,JsonElement> Sync() {
-    if (Snapshot.Submit(model,rootPath,(_,_)=>false,out string error)!=QueueOutcome.Queued)
+  Dictionary<string,JsonElement> Sync(bool cuda=false) {
+    if (Snapshot.Submit(model,rootPath,(_,_)=>false,out string error,cuda)!=QueueOutcome.Queued)
         throw new Exception(error);
     string job=Directory.GetDirectories(Path.Combine(rootPath,"inbox"),"*.ready").Single();
     var header=JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(job,"meta.json")));
+    var initial=JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(job,"header.json")));
+    foreach (var info in new[]{initial,header})
+      if (info.TryGetProperty("ifcBackend",out var mode)!=cuda || (cuda && mode.GetString()!="cuda"))
+        throw new Exception("Wrong backend on this capture");
     var spool=new FileInfo(Path.Combine(job,"elements.ndjson"));
     var rows=File.ReadLines(spool.FullName).Select(line=>JsonSerializer.Deserialize<JsonElement>(line))
       .ToDictionary(r=>r.GetProperty("key").GetString()!);
@@ -242,4 +246,9 @@ try {
   Check(Sync().Values.All(r=>r.GetProperty("source").GetString()==""),"unloaded link drops all linked rows");
   model.Application.Close(model);
   Check(Sync().Values.All(r=>r.TryGetProperty("vertices",out _)),"document closing retires the previous cache");
+  Check(Sync(cuda:true).Values.All(r=>r.GetProperty("reuse").GetBoolean()),
+      "Sync CUDA reuses the same confirmed geometry as Sync");
+  Check(Sync().Values.All(r=>r.GetProperty("reuse").GetBoolean()),"regular Sync clears the per-job CUDA choice");
+  File.Delete(receipt);
+  Check(Sync(cuda:true).Values.All(r=>r.TryGetProperty("vertices",out _)),"full CUDA capture sets both job headers");
 } finally {tmp.Delete(true);}

@@ -24,7 +24,10 @@ public sealed class CaptureCommand : IExternalCommand
             throw new OperationCanceledException();
     }
 
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        Run(data, ref message, cuda: false);
+
+    internal static Result Run(ExternalCommandData data, ref string message, bool cuda)
     {
         var doc = data.Application.ActiveUIDocument?.Document;
         if (doc is null || doc.IsFamilyDocument || doc.IsLinked)
@@ -51,7 +54,7 @@ public sealed class CaptureCommand : IExternalCommand
             }
         }
 
-        var outcome = Snapshot.Submit(doc, root, ReviewOmissions, out string error);
+        var outcome = Snapshot.Submit(doc, root, ReviewOmissions, out string error, cuda);
         if (outcome == QueueOutcome.Cancelled) return Result.Cancelled;
         if (outcome == QueueOutcome.Failed)
         {
@@ -113,4 +116,11 @@ public sealed class CaptureCommand : IExternalCommand
         review.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Queue incomplete snapshot with warnings");
         return review.Show() == TaskDialogResult.CommandLink1;
     }
+}
+
+[Transaction(TransactionMode.ReadOnly)]
+public sealed class CudaCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        CaptureCommand.Run(data, ref message, cuda: true);
 }

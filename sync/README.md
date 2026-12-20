@@ -1,10 +1,22 @@
-# IFSee Sync 0.6.0-preview.1 · acquisizione incrementale
+# IFSee Sync 0.6.1-preview.1 · Sync CUDA e That Open
 
 Crea una cronologia locale da Revit 2025 o 2026 su Windows x64. Appena il servizio salva una versione nel catalogo, puoi esplorare il modello e avviare **Screener**. IFSee prepara l’IFC4 in background e riutilizza la geometria invariata quando possibile.
 
-Il comando Revit 0.6.0.1 riutilizza le geometrie idonee nella stessa sessione. **IFSee Sync** funziona in parallelo a **Export & Verify** e lascia invariati i suoi database e la configurazione IDS.
+Il comando Revit 0.6.1.1 riutilizza le geometrie idonee nella stessa sessione. **IFSee Sync** funziona in parallelo a **Export & Verify** e lascia invariati i suoi database e la configurazione IDS.
 
 [Demo HTML senza installazione](../demo/IFSee-Demo.html) · [Acquisizione incrementale](bridge/README.md#acquisizione-incrementale) · [Prove](TEST.md)
+
+## Sync o Sync CUDA
+
+In **Moduli aggiuntivi → IFSee**, scegli **Sync** per la CPU o **Sync CUDA** per richiedere la GPU NVIDIA per la singola versione. Il comando storico resta in **Strumenti esterni**. Revit esegue la stessa acquisizione incrementale in entrambi i casi. Solo il controllo delle coordinate e la preparazione degli indici dei triangoli per IFC4 sono candidati alla GPU. Il limite iniziale è 256 KiB per mesh.
+
+La scheda della versione distingue richiesta, esecuzione, riuso e ripiego sulla CPU. **Dettagli** mostra le mesh elaborate con CUDA, C++ e percorso standard. Per una modifica dei soli dati questi conteggi possono essere tutti a zero. Verifica i tempi sul tuo computer con il [confronto locale](CUDA.md). Una GPU compatibile non garantisce una conversione più veloce.
+
+## Visualizzatore e tema
+
+Nel menu sotto il modello scegli **IFSee** oppure **That Open**. La WebUI ricorda il visualizzatore e il tema. La luna e il sole in alto cambiano il tema anche nel modello, nello Screener e nei dettagli. That Open carica i dati locali dell’anteprima senza attendere il file IFC. Il servizio usa il pacchetto installato sul PC. Se manca il modulo o WebGL 2, ritorna all’anteprima IFSee.
+
+In **That Open** apri il filtro a imbuto. Scegli un livello e una proprietà, poi scrivi parte del valore. L’elenco suggerisce fino a 200 valori e il filtro considera tutti gli elementi. Per tornare al modello completo usa **Azzera**. Fai clic sull’elemento per leggere i valori o isolarlo. Premi la rotella per spostare la vista, usa Maiusc con la rotella premuta per orbitare e il doppio clic della rotella per centrare.
 
 ## Installazione dai sorgenti GitHub
 
@@ -13,6 +25,15 @@ Per la demo autonoma scarica il file HTML e aprilo nel browser. Per provare il s
 ```sh
 python -m pip install -r requirements.txt
 python -m ifsee --demo
+```
+
+Il pacchetto Windows include già il modulo That Open. Per compilarlo dai sorgenti, usa Node.js 22 o successivo ed esegui nella cartella `sync` prima dell'avvio.
+
+```sh
+cd thatopen
+npm ci --ignore-scripts
+npm run build -- ../web/thatopen
+cd ..
 ```
 
 Per installare anche il comando Revit dal repository servono Windows x64, .NET SDK 8 e la versione corrispondente di Revit. Il repository contiene il codice sorgente. Compila la DLL per ogni versione installata prima di avviare `Install.cmd` o `Ripara.cmd`. Da PowerShell nella cartella `sync`, esegui la riga corrispondente al tuo anno.
@@ -26,14 +47,14 @@ Se Revit si trova in un percorso personalizzato, aggiungi ad esempio `"-p:RevitD
 
 ## Aggiornamento di un'installazione esistente
 
-Usa `IFSee-Sync-0.6.0-preview.1-Windows-Update.zip` per passare dalle anteprime 0.4.0, 0.4.1 o 0.5.0 (preview.1). Aggiorna il servizio e i comandi IFSee Sync già registrati per l’utente. Conserva il runtime, il profilo e la cronologia.
+Usa `IFSee-Sync-0.6.1-preview.1-Windows-Update.zip` per passare dalle anteprime 0.4.0, 0.4.1, 0.5.0 o 0.6.0 (preview.1). Aggiorna il servizio e i comandi IFSee Sync già registrati per l’utente. Conserva il runtime, il profilo e la cronologia.
 
 1. Attendi la fine di acquisizioni, conversioni e download sia in Sync sia nella demo. Riprova eventuali conversioni fallite.
 2. Chiudi Revit. Premi **Ctrl+C** nelle console di Sync e della demo e attendi la chiusura.
 3. Estrai tutto lo ZIP fuori dalla cartella di installazione e avvia **Update.cmd** con l’account abituale. Controlla gli anni Revit aggiornati. Se non trova registrazioni, aggiorna solo il servizio.
 4. Avvia `%LOCALAPPDATA%\IFSee\Sync\start.cmd` e riapri Revit. Esegui una prima acquisizione completa. Quando la versione appare in Cronologia, ripeti il comando nello stesso documento e controlla **Dettagli**.
 
-Per ripristinare l’applicazione e le DLL precedenti, ripeti i passi 1 e 2 e avvia **Rollback.cmd**. Mantieni la cartella di backup `before-0.6.0-preview.1`. I dati restano sul disco. Vedi le [istruzioni di ripristino](packaging/update/README.txt).
+Per ripristinare l’applicazione e le DLL precedenti, ripeti i passi 1 e 2 e avvia **Rollback.cmd**. Mantieni la cartella di backup `before-0.6.1-preview.1`. I dati restano sul disco. Vedi le [istruzioni di ripristino](packaging/update/README.txt).
 
 Alla prima sincronizzazione da una versione 0.4 il nuovo schema delle proprietà può richiedere una ricostruzione completa e far risultare modificati elementi invariati in Revit. Dalla seconda acquisizione IFSee può riutilizzare anche le righe identiche della stessa sorgente.
 
@@ -44,7 +65,7 @@ Per aggiornare solo il comando Revit, chiudi Revit e avvia **Ripara.cmd** dopo a
 1. Apri la cartella locale `sync` dopo la compilazione oppure estrai l'intero pacchetto Windows precompilato. Chiudi Revit ed eventuali finestre di IFSee Sync già in esecuzione.
 2. Fai doppio clic su **Install.cmd**. Il programma installa Python 3.12 x64, RocksDB e IfcOpenShell. L'installazione confronta le impronte dei file, verifica la creazione di un database temporaneo e la rilettura di un punto tramite IFC, registra le versioni di Revit rilevate e avvia la [dashboard](http://127.0.0.1:8741/). Le DLL di anteprima sono senza firma digitale. Per problemi di avvio controlla anche il runtime Microsoft Visual C++ 2015–2022 x64.
 3. Per esplorare le funzioni senza un progetto reale, esegui **Start Demo.cmd** dopo l'installazione. La [demo](http://127.0.0.1:8742/) crea tre versioni sintetiche del Padiglione Léman in un archivio isolato. I tempi della demo misurano il servizio sul computer e non comprendono l'estrazione Revit.
-4. Per un progetto reale, apri il modello e verifica workset, collegamenti e stato della copia locale. In Revit seleziona **Moduli aggiuntivi → Strumenti esterni → IFSee Sync**. Tieni premuto Esc per interrompere la lettura. Il servizio parte anche dal comando e apre il browser.
+4. Per un progetto reale, apri il modello e verifica workset, collegamenti e stato della copia locale. In Revit seleziona **Moduli aggiuntivi → IFSee → Sync** o **Sync CUDA**. Tieni premuto Esc per interrompere la lettura. Il servizio parte anche dal comando e apre il browser.
 5. Scegli la versione in Cronologia. **Dettagli** mostra classificazione, tempi, variazioni, avvisi e collegamenti. **Screener** permette di localizzare gli elementi con dati mancanti. Quando compare **IFC pronto**, usa **Scarica IFC** per generare e verificare il file della versione selezionata, anche a Revit chiuso.
 
 Il server rimane in esecuzione nella finestra del terminale. Con **Ctrl+C** attende la fine del lavoro in corso prima di arrestarsi. Per riaprirlo usa `%LOCALAPPDATA%\IFSee\Sync\start.cmd`. La cronologia vuota al primo avvio normale è prevista. Le tre versioni di esempio sono solo nella demo.
@@ -136,15 +157,15 @@ Una futura distribuzione Docker o LXC può ospitare il servizio e i volumi su di
 
 ## Sviluppo
 
-Il validatore C++ in [native/mesh.cpp](native/mesh.cpp) controlla coordinate e indici prima della conversione IFC. Il processo separato usa il controllo Python quando la libreria nativa è assente. La DLL Windows x64 del pacchetto si compila con Zig 0.13.0. Dopo aver compilato i due comandi Revit, esegui dalla cartella `sync` i comandi seguenti per generare lo ZIP in `artifacts`.
+Il validatore C++ in [native/mesh.cpp](native/mesh.cpp) controlla coordinate e indici prima della conversione IFC. Il processo separato usa il controllo Python quando la libreria nativa è assente. La DLL Windows x64 del pacchetto si compila con Zig 0.13.0. Compila prima le due DLL Revit, il modulo That Open e [il backend di conversione](CUDA.md#build-and-test). Con `ifsee_convert.dll` in `artifacts`, esegui dalla cartella `sync` i comandi seguenti per generare lo ZIP.
 
 ```powershell
 New-Item -ItemType Directory -Force artifacts
 zig c++ -target x86_64-windows-gnu -O3 -g0 -fno-exceptions -fno-rtti -c native/mesh.cpp -o artifacts/mesh.o
 zig lld-link /dll /noentry /nodefaultlib /machine:x64 /timestamp:0 /out:artifacts/ifsee_mesh.dll artifacts/mesh.o
-python packaging/build_update.py --bridge-dir bridge/release --mesh-dll artifacts/ifsee_mesh.dll
+python packaging/build_update.py --bridge-dir bridge/release --mesh-dll artifacts/ifsee_mesh.dll --convert-dll artifacts/ifsee_convert.dll --viewer-dir web/thatopen
 ```
 
-Per un’installazione dai sorgenti con il controllo nativo, copia la DLL in `ifsee` prima di eseguire `Install.cmd`.
+Per un’installazione dai sorgenti con il controllo nativo, copia entrambe le DLL native in `ifsee` prima di eseguire `Install.cmd`. Per creare un HTML dimostrativo con entrambi i visualizzatori, imposta `PYTHONPATH` sulla cartella `sync` ed esegui `python packaging/standalone.py demo.html --viewer-dir web/thatopen`.
 
 Con Python 3.12, nella cartella `sync`, esegui `python -m pip install -r requirements-test.txt` e poi `python -m unittest discover -s tests -v`. La verifica EXPRESS usa pytest solo nei test. Vedi [note di collaudo](TEST.md) per le prove di integrazione. I componenti di terze parti sono descritti negli [avvisi del runtime](packaging/NOTICE.md).

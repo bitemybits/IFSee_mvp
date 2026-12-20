@@ -25,3 +25,5 @@ diagnostics/
 /ifsee/ifsee_convert.so
 /results.json
 /results-latest.json
+/thatopen/node_modules/
+/web/thatopen/

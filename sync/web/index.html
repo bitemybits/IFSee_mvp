@@ -50,7 +50,7 @@
         <div id="if-errors"></div>
         <div id="if-list"><p class="if-placeholder">Lettura del registro…</p></div>
       </div>
-      <div class="if-storage"><i data-icon="database"></i><span>RocksDB · Sync 0.6.0</span><span id="if-model-count"></span></div>
+      <div class="if-storage"><i data-icon="database"></i><span>RocksDB · Sync 0.6.1</span><span id="if-model-count"></span></div>
     </aside>
     <button id="if-shade" aria-label="Chiudi cronologia" tabindex="-1"></button>
     <main class="if-main">
@@ -87,7 +87,13 @@
         <div class="if-model-panel">
           <div id="viewer"></div>
           <div class="if-changes">
-            <span class="if-changes-label">Variazioni</span>
+            <label class="if-engine" id="if-engine-control" hidden>
+              <i data-icon="box"></i>
+              <select id="if-engine" aria-label="Visualizzatore 3D" title="Visualizzatore 3D">
+                <option value="ifsee">IFSee</option>
+                <option value="thatopen">That Open</option>
+              </select>
+            </label>
             <div id="if-changes"></div>
             <button class="if-link" id="if-details">Dettagli<i data-icon="right"></i></button>
           </div>

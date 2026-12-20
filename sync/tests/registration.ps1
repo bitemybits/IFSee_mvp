@@ -32,6 +32,13 @@ try {
         $actual = $doc.SelectSingleNode('/RevitAddIns/AddIn/Assembly').InnerText
         $expected = Join-Path $root "bridge\$year\IFSee.Sync.dll"
         if ($actual -cne $expected -or -not [IO.File]::Exists($actual)) { throw 'Wrong assembly path' }
+        $companion = Join-Path (Split-Path -Parent $path) 'IFSee.Sync.Ribbon.addin'
+        $doc.Load([string]$companion)
+        $entry = $doc.SelectSingleNode('/RevitAddIns/AddIn')
+        if ($entry.GetAttribute('Type') -cne 'Application' -or
+            $entry.SelectSingleNode('AddInId').InnerText -ne 'AE80E391-7911-4177-82A4-A4A9460C3B09' -or
+            $entry.SelectSingleNode('FullClassName').InnerText -cne 'IFSee.Sync.Ribbon' -or
+            $entry.SelectSingleNode('Assembly').InnerText -cne $expected) { throw 'Wrong ribbon registration' }
         $source = Join-Path $base "bridge\release\$year\IFSee.Sync.dll"
         if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $actual).Hash) { throw 'DLL mismatch' }
     }
@@ -50,6 +57,19 @@ try {
     if ($findings -notmatch 'element 47831' -or $findings -notmatch 'capture-sample.log') {throw $findings}
     Write-Output 'OK: diagnostic reader, both DLLs and issue context.'
     $bad = '<RevitAddIns><AddIn><AddInId>OTHER</AddInId></AddIn></RevitAddIns>'
+    $command = [IO.File]::ReadAllText($path)
+    $savedRibbon = [IO.File]::ReadAllText($companion)
+    [IO.File]::WriteAllText($companion,$bad)
+    $findings = (& $inspect) -join [Environment]::NewLine
+    if ($findings -notmatch 'unexpected ribbon manifest') { throw $findings }
+    $blocked = $false
+    try { & $repair -Years 2026 } catch {
+        if ($_.Exception.Message -notmatch 'altro comando') { throw }
+        $blocked = $true
+    }
+    if (-not $blocked -or [IO.File]::ReadAllText($companion) -cne $bad -or
+        [IO.File]::ReadAllText($path) -cne $command) { throw 'Ribbon conflict mishandled' }
+    [IO.File]::WriteAllText($companion,$savedRibbon)
     [IO.File]::WriteAllText($path,$bad)
     $blocked = $false
     try { & $repair -Years 2026 } catch {
@@ -57,7 +77,7 @@ try {
         $blocked = $true
     }
     if (-not $blocked -or [IO.File]::ReadAllText($path) -cne $bad) { throw 'Conflict mishandled' }
-    Write-Host 'OK: auto-detection, reinstall, both DLLs, XML readback, data preservation and conflict guard.'
+    Write-Host 'OK: auto-detection, reinstall, both DLLs, command and ribbon XML readback, data preservation and conflict guard.'
 } finally {
     $env:LOCALAPPDATA = $saved[0]
     $env:APPDATA = $saved[1]

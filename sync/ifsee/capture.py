@@ -41,6 +41,8 @@ def string(s, maxlen=4096, required=False):
 def header(meta):
     if type(meta.get("format")) is not int or meta["format"] not in (1, 2) or type(meta.get("workshared")) is not bool:
         raise ValueError("Formato acquisizione sconosciuto")
+    if "ifcBackend" in meta and meta["ifcBackend"] != "cuda":
+        raise ValueError("Backend IFC non valido")
     for field in ("modelId", "name", "startedAt"):
         string(meta[field], required=True)
     string(meta["revision"])

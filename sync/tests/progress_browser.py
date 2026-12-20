@@ -29,7 +29,7 @@ quality = dict(profile="IFSee", rules=[], issues=[], total=1, passed=1, failed=0
 record = dict(id="a"*32, name=meta["name"], modelId=meta["modelId"], links=meta["links"],
               version=1, createdAt=datetime.now(timezone.utc).isoformat(), startedAt=meta["startedAt"],
               seconds=2.5, count=len(elements), added=len(elements), dbSeconds=2, captureSeconds=.5,
-              ifcStatus="building", quality=quality, binaryPreview=True,
+              ifcStatus="building", quality=quality, binaryPreview=True, ifcBackend="cuda",
               stages=[dict(stage="catalog", phase="Lettura <test>", seconds=1.25)])
 job = dict(name=record["name"], phase="Costruzione IFC", stage="build", overallPercent=65,
            done=7214, total=12000, detail="IfcWall · Parete esterna 30 cm",
@@ -78,6 +78,8 @@ with sync_playwright() as p:
     expect(download).to_be_disabled()
     expect(badge).to_have_text("IFC in preparazione")
     expect(history_badge).to_have_text("IFC in preparazione")
+    backend = page.locator(".if-backend")
+    expect(backend).to_have_text("CUDA richiesto")
     theme = page.get_by_role("button", name="Tema scuro")
     expect(theme).to_have_attribute("aria-pressed", "false")
     if args.shots:
@@ -141,11 +143,13 @@ with sync_playwright() as p:
     assert retries == [("POST", "1")], retries
     record.update(ifcStatus="ready", ifcBuildSeconds=6.5, geometryWritten=0, captureReused=record["count"]-1,
                   geometryChanged=0, dataChanged=1, placementChanged=0,
+                  ifcBackendStats=dict(requested="cuda", cpu=0, cpp=0, cuda=0, fallback=None),
                   ifcStages=[dict(stage="build", phase="Scrittura IFC", seconds=5.75)])
     page.locator("#if-refresh").click()
     expect(badge).to_have_text("IFC pronto · 100%")
     expect(history_badge).to_have_text("IFC pronto · 100%")
     expect(download).to_be_enabled()
+    expect(backend).to_have_text("Nessuna nuova mesh")
     expect(page.locator("#if-metrics")).to_contain_text("6,50")
     assert page.evaluate("window.previewCanvas === document.querySelector('.ifv canvas')")
     assert previews == ["binary"], previews
@@ -156,16 +160,23 @@ with sync_playwright() as p:
     expect(page.get_by_text("Geometrie riutilizzate in Revit").locator("..").locator("dd")).to_have_text(str(len(elements)-1))
     expect(page.get_by_text("Geometrie estratte in Revit").locator("..").locator("dd")).to_have_text("1")
     expect(page.locator("#if-dialog")).to_contain_text("Mesh scritte in IFC")
+    expect(page.locator("#if-dialog")).to_contain_text("Sync CUDA")
+    expect(page.locator("#if-dialog")).to_contain_text("0 / 0 / 0")
     expect(page.locator("#if-dialog")).to_contain_text("Elementi modificati per tipo di intervento")
     if args.shots:
         page.screenshot(path=args.shots / "details-dark.png")
     page.keyboard.press("Escape")
+    for gpu, cpp, message in [(2,0,"CUDA"), (1,1,"CUDA + CPU"), (0,2,"Ripiego su CPU")]:
+        record["ifcBackendStats"].update(cuda=gpu,cpp=cpp,fallback="CUDA error 792" if cpp else None)
+        page.locator("#if-refresh").click()
+        expect(backend).to_have_text(message)
     # Only carry an intact preview across a byte-identical, complete successor.
-    same = dict(record, id="b"*32, version=2, previousId=record["id"],
+    same = dict(record, id="b"*32, version=2, previousId=record["id"], mode="reused",
                 unchanged=record["count"], added=0, modified=0, removed=0)
     state["exports"].insert(0, same)
     page.locator("#if-refresh").click()
     expect(page.locator("#if-meta .if-version")).to_have_text("V02")
+    expect(backend).to_have_text("IFC riutilizzato")
     assert page.evaluate("window.previewCanvas === document.querySelector('.ifv canvas')")
     assert previews == ["binary"], previews
     # A deletion leaves all surviving rows unchanged, but must reload geometry.

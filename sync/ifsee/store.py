@@ -28,24 +28,42 @@ from .quality import Screen, MappingAudit, profile, DEFAULT
 APP = Path(__file__).resolve().parent.parent
 
 
-def native(action, target, *args, job, cpu_only=False):
+def _backend(requested):
+    mode = requested or os.environ.get("IFSEE_IFC_BACKEND")
+    return mode if mode in ("cuda", "cpp") else "cpu"
+
+
+def native(action, target, *args, job, cpu_only=False, backend=None):
     # Drain a single pipe so native diagnostics can never fill a second buffer.
     # The native process still has exclusive access to the writable staging model.
     args = [sys.executable, "-B", "-m", "ifsee.native", action, str(target), *map(str, args)]
     reason = ""
     env = dict(os.environ, IFSEE_PROGRESS="1")
-    if cpu_only:
-        env["IFSEE_IFC_BACKEND"] = "cpu"
+    report = None
+    if action == "build":
+        env.update(IFSEE_IFC_BACKEND="cpu" if cpu_only else _backend(backend), IFSEE_IFC_REPORT="1")
     with subprocess.Popen(args, cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           env=env,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as worker:
         for line in worker.stdout:
             if line.startswith(b"IFSEE_BACKEND "):
-                logging.info("%s", line.decode("ascii", "replace").strip())
+                report = line[14:] if report is None and len(line) <= 8192 else b""
             elif not job.child_message(line) and line.strip():
                 reason = line.decode("utf-8", "replace").strip()[:250]
     if worker.returncode:
         raise RuntimeError("IfcOpenShell · " + (reason or f"codice {worker.returncode}"))
+    if action == "build":
+        # The worker reports only after reopening and verifying the whole model.
+        try:
+            stats = json.loads(report)
+            if (stats["requested"] == env["IFSEE_IFC_BACKEND"] and
+                    all(type(stats[k]) is int and stats[k] >= 0 for k in ("cpu", "cpp", "cuda")) and
+                    (stats["fallback"] is None or isinstance(stats["fallback"], str))):
+                logging.info("IFSEE_BACKEND %s", encode(stats).decode())
+                return stats
+        except (ValueError, TypeError, KeyError, RecursionError):
+            pass
+        raise RuntimeError("Rapporto del backend IFC mancante o non valido")
 
 
 class BlobBatch:
@@ -283,10 +301,11 @@ class Repository:
         old = self._read("manifest/"+prev["id"]) if prev else {}
         info = self._read("plan/"+uid)
         repeats = {tuple(pair) for pair in info["repeats"]}
-        snapshot, mode, written = self._sync_model(
+        snapshot, mode, written, stats = self._sync_model(
             record, refs, old, prev, uid, info["levels"], job, repeats)
         record["indexHash"] = ((prev or {}).get("indexHash") if mode == "reused" else None) or sha(
             self.models/snapshot/"index.json")
+        record["ifcBackendStats"] = stats
         return snapshot, mode, written, prev["id"] if prev else None
 
     def _snapshot_exists(self, record):
@@ -301,11 +320,12 @@ class Repository:
             return False
 
     def _sync_model(self, meta, refs, old, prev, uid, levels, job, repeats):
+        backend = _backend(meta.get("ifcBackend"))
         mode = "full"
         mesh_changes = None
         if prev and prev["name"] == meta["name"]:
             if refs == old:
-                return prev["snapshot"], "reused", 0
+                return prev["snapshot"], "reused", 0, dict(requested=backend, cpu=0, cpp=0, cuda=0, fallback=None)
             if old.keys() == refs.keys():
                 mesh_changes = self._patch_plan(refs, old, job)
                 mode = "incremental" if mesh_changes is not None else "rebuilt"
@@ -328,10 +348,9 @@ class Repository:
                     incremental=patch, total=len(refs), patchCount=count)))
                 job.report("worker", "Avvio di IfcOpenShell")
                 try:
-                    native("build", out, job=job, cpu_only=cpu_only)
+                    stats = native("build", out, job=job, cpu_only=cpu_only, backend=backend)
                 except RuntimeError as ex:
-                    if (written and not cpu_only and
-                            os.environ.get("IFSEE_IFC_BACKEND") in ("cuda", "cpp")):
+                    if written and not cpu_only and backend in ("cuda", "cpp"):
                         # Discard the entire staging copy, including a failed integrity check.
                         logging.warning("Conversione sperimentale fallita: %s", ex)
                         job.report("retry", "Nuovo tentativo su CPU")
@@ -353,7 +372,7 @@ class Repository:
                         raise RuntimeError("Versione già pubblicata")
                     shutil.rmtree(final)
                 out.rename(final)
-                return uid, mode, written
+                return uid, mode, written, stats
             finally:
                 if out.exists():
                     shutil.rmtree(out)
@@ -489,7 +508,7 @@ class Repository:
                 if self.background:
                     snapshot, mode, written = None, None, None
                 else:
-                    snapshot, mode, written = self._sync_model(meta, refs, before, prev, uid, levels, job, set())
+                    snapshot, mode, written, stats = self._sync_model(meta, refs, before, prev, uid, levels, job, set())
                 job.report("commit", "Salvataggio della versione")
                 version = prev["version"]+1 if prev else 1
                 warnings = list(meta["warnings"])
@@ -499,7 +518,7 @@ class Repository:
                 if not checks.summary()["total"]:
                     warnings.append("Nessuna regola applicabile agli elementi acquisiti.")
                 summary = {k:meta[k] for k in ("modelId","name","workshared","revision","startedAt",
-                                                "links","captureSeconds","identityKind","revitVersion",
+                                                "links","captureSeconds","identityKind","revitVersion","ifcBackend",
                                                 "modified","detached","captureReused","captureBytes","captureBase") if k in meta}
                 summary.update(unsaved=bool(meta.get("modified")), id=uid, version=version, count=len(refs), snapshot=snapshot, mode=mode,
                                createdAt=timestamp(), warnings=warnings, added=added, removed=removed,
@@ -510,6 +529,8 @@ class Repository:
                 if self.background:
                     summary.update(previousId=latest, ifcStatus="queued", ifcBuildSeconds=None,
                                    ifcStages=[], ifcError=None, binaryPreview=True)
+                else:
+                    summary["ifcBackendStats"] = stats
                 report = checks.report()
                 report["mapping"] = audit.report()
                 self._write(**{"manifest/"+uid:refs, "quality/"+uid:report,

@@ -303,6 +303,18 @@ async function poll(manual=false){
   }
 }
 
+const engine = $('engine');
+if (location.protocol !== 'file:') {
+  $('engine-control').hidden = false;
+  try { if (localStorage.getItem('ifsee.engine') === 'thatopen') engine.value = 'thatopen'; } catch {}
+}
+function saveEngine(){
+  try { localStorage.setItem('ifsee.engine',engine.value); } catch {}
+}
+engine.onchange = () => {
+  saveEngine();
+  if (current()) showPreview(current());
+};
 function releasePreview(){
   previewRequest?.abort();
   preview?.destroy();
@@ -328,6 +340,20 @@ async function showPreview(r){
     if (controller.signal.aborted) return;
     const data = binary ? await viewer.loadBinaryPreview(response) : await response.json();
     if (controller.signal.aborted) return;
+    if (engine.value === 'thatopen') {
+      try {
+        const {createGraphics} = await import('./thatopen/viewer.js');
+        if (controller.signal.aborted) return;
+        preview = viewer.createViewer(host,data,createGraphics);
+        return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.warn(error);
+        engine.value = 'ifsee';
+        saveEngine();
+        notify('That Open non disponibile. È attiva l’anteprima IFSee.', true);
+      }
+    }
     preview = viewer.createViewer(host, data);
   } catch (e) {
     if (controller.signal.aborted) return;
@@ -339,6 +365,17 @@ async function showPreview(r){
 function metric(glyph, label, value, compact=false){
   return `<span class="if-metric"><span>${icon(glyph)}</span><span>
     <span class="if-label">${label}</span><strong class="if-bignum${compact?' if-soon':''}">${value}</strong></span></span>`;
+}
+function backendLabel(r){
+  const b = r.ifcBackendStats;
+  const cuda = r.ifcBackend === 'cuda' || b?.requested === 'cuda';
+  if (!b) return cuda ? 'CUDA richiesto' : '';
+  if (r.mode === 'reused') return 'IFC riutilizzato';
+  if (!b.cpu && !b.cpp && !b.cuda) return 'Nessuna nuova mesh';
+  if (b.cuda) return b.cpu || b.cpp ? 'CUDA + CPU' : 'CUDA';
+  if (cuda && (b.fallback || b.requested === 'cpu')) return 'Ripiego su CPU';
+  if (cuda) return 'CPU · mesh piccole';
+  return b.cpp ? 'C++' : 'CPU';
 }
 function select(r){
   const changed = selectedId !== r.id;
@@ -358,7 +395,8 @@ function select(r){
   $('meta').innerHTML = `<span class="if-version">${revision(r)}</span>
     <time>${dateTime(r.createdAt)}</time>
     <span class="if-dot"></span><span class="if-tag">${r.workshared ? icon('people')+'Worksharing' : icon('file')+'Non condiviso'}</span>
-    ${ifcBadge(r)}${r.demo ? '<span class="if-demo">Demo</span>' : ''}`;
+    ${ifcBadge(r)}${r.ifcBackend === 'cuda' || r.ifcBackendStats?.requested === 'cuda' ?
+      '<span class="if-backend">'+backendLabel(r)+'</span>' : ''}${r.demo ? '<span class="if-demo">Demo</span>' : ''}`;
   $('name').textContent = r.name;
   $('name').title = r.name;
   document.title = `${r.name} · ${revision(r)} · IFSee`;
@@ -437,6 +475,11 @@ function details(){
      ${r.mappingReview != null ? '<section id="if-mapping-report" aria-live="polite">Lettura categorie e parametri…</section>' : ''}
      ${rows([['Inizio',dateTime(r.startedAt)],[r.ifcStatus ? 'Anteprima disponibile' : 'Completamento',dateTime(r.createdAt)],
        ['Stato IFC',ifcLabels[ifcState(r)]],
+       ...(r.ifcBackend === 'cuda' ? [['Comando Revit','Sync CUDA']] : []),
+       ...(backendLabel(r) ? [['Conversione geometrica',backendLabel(r)]] : []),
+       ...(r.ifcBackendStats ? [['Mesh CUDA / C++ / CPU standard',
+          [r.ifcBackendStats.cuda,r.ifcBackendStats.cpp,r.ifcBackendStats.cpu].map(num).join(' / ')]] : []),
+       ...(r.ifcBackendStats?.fallback ? [['Diagnostica',r.ifcBackendStats.fallback]] : []),
        ...(r.mode ? [['Preparazione del modello',mode[r.mode] || r.mode]] : []),
        ...(r.captureReused != null ? [['Geometrie riutilizzate in Revit',num(r.captureReused)],
          ['Geometrie estratte in Revit',num(r.count-r.captureReused)]] : []),
@@ -474,8 +517,10 @@ function guide(){
     `<ol><li>Avvia il servizio IFSee sul computer in cui usi Revit.</li>
     <li>Apri il progetto in Revit e carica i workset e i modelli collegati da includere.</li>
     <li>Per includere le ultime modifiche del team in un modello condiviso, ricarica le ultime modifiche dal centrale.</li>
-    <li>In Revit scegli <b>Add-Ins → External Tools → IFSee Sync</b>.</li>
+    <li>In Revit scegli <b>Add-Ins → IFSee → Sync</b> per il flusso standard o <b>Sync CUDA</b> per provare la GPU NVIDIA in questa sincronizzazione. Resta disponibile il comando <b>External Tools → IFSee Sync</b>.</li>
     <li>Apri la nuova versione in Cronologia. Puoi esplorare l’anteprima e usare <b>Screener</b> mentre IFSee prepara l’IFC.</li></ol>
+    <p>In <b>Dettagli</b> trovi quante mesh sono state elaborate sulla GPU. IFSee usa la CPU per le mesh piccole e se la GPU non è disponibile. I dati invariati riutilizzano la geometria già verificata.</p>
+    <p>Il menu sotto il modello consente di scegliere il visualizzatore IFSee o That Open. In That Open usa l’imbuto per filtrare per livello, categoria, famiglia, tipo, istanza o parametro. Il pulsante con la luna o il sole cambia il tema dell’interfaccia e del modello.</p>
     <h3>Quando posso scaricare l’IFC?</h3>
     <p>Ogni versione mostra il proprio stato. Dopo la coda e la preparazione, <b>IFC pronto</b> abilita il download. Se compare un errore seleziona <b>Riprova IFC</b> sulla versione interessata. L’anteprima rimane disponibile.</p>
     <h3>Quale versione viene salvata?</h3>

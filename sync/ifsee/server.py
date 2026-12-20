@@ -19,9 +19,10 @@ from .background import ready
 from .quality import csv_report
 from .store import APP
 
-STATIC = {"/":"index.html",**{"/"+p:p for p in
+STATIC = {"/":"index.html","/thatopen/viewer.js":"thatopen/viewer.js",
+          "/thatopen/licenses.txt":"thatopen/licenses.txt",**{"/"+p:p for p in
     ["index.html","viewer.css","screener.css","style.css","app.js","viewer.js","screener.js"]}}
-HTTP_TYPES = {".js":"text/javascript", ".html":"text/html", ".css":"text/css"}
+HTTP_TYPES = {".txt":"text/plain", ".js":"text/javascript", ".html":"text/html", ".css":"text/css"}
 READY = re.compile(r"([a-f0-9]{32})\.ready")
 ENDPOINT = re.compile(r"/api/exports/([a-f0-9]{32})/(preview|preview\.bin|model\.ifc|quality|quality\.csv)")
 
@@ -212,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
         repo = self.server.repo
         if path in STATIC:
             f = APP/"web"/STATIC[path]
+            if not f.is_file():
+                return self.send({"error":"Componente non installato"},404)
             return self.send(f.read_bytes(),mime=HTTP_TYPES[f.suffix]+"; charset=utf-8")
         if path == "/api/health":
             return self.send(dict(app="IFSee", ok=True, version=__version__))

@@ -92,7 +92,7 @@ async function readPreview(response) {
   }
 }
 
-function prepare(elements, instanced) {
+function prepare(elements, instanced, external) {
   const box=bounds(), objects=[], map=new Map(), meshes=new Map();
   const zero=[0,0,0];
   for (const elem of elements) {
@@ -121,6 +121,10 @@ function prepare(elements, instanced) {
   if (objects.length>=0xffffff) throw Error("Troppi oggetti per l’anteprima locale");
   const origin=middle(box), radius=Math.max(.01,Math.hypot(...add(box.max,origin,-1)));
   if (!isFinite(radius)) throw Error("Coordinate non valide");
+  for (const b of [box,...objects.map(o=>o.box)]) {
+    b.min=add(b.min,origin,-1); b.max=add(b.max,origin,-1);
+  }
+  if (external) return {meshes,objects,map,box,radius,origin};
   // Singletons use one combined draw. Repeated shapes use one range and a
   // compact (translation, picking ID) record for each independent occurrence.
   const singles=[], repeats=[], groups=[];
@@ -155,9 +159,6 @@ function prepare(elements, instanced) {
       indices[first+j]=base+t[j];
     }
     first+=t.length;
-  }
-  for (const b of [box,...objects.map(o=>o.box)]) {
-    b.min=add(b.min,origin,-1); b.max=add(b.max,origin,-1);
   }
   return {vertices,indices,objects,map,box,radius,origin,placements,groups,singleCount};
 }
@@ -409,6 +410,7 @@ function graphics(gl,scene) {
 }
 
 const glyphs = {
+  filter:'M3 5h18l-7 8v6l-4 2v-8Z',
   reset:'M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M8 12h8m-4-4v8',
   top:'M4 4h16v16H4zM4 13h4m3 0h3V4m3 9h3',
   edges:'m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10',
@@ -431,9 +433,10 @@ function notice(container,text) {
   msg.className='ifv-message'; msg.textContent=text;
   container.replaceChildren(msg);
 }
-export function createViewer(container,data) {
+export function createViewer(container,data,external=null) {
   const root=document.createElement('div');
   root.className='ifv';
+  root.dataset.engine=external?'thatopen':'ifsee';
   container.replaceChildren(root);
   const listeners=new AbortController();
   const on=(el,event,handler,opts={})=>el.addEventListener(event,handler,{...opts,signal:listeners.signal});
@@ -452,8 +455,8 @@ export function createViewer(container,data) {
   let scene;
   root.innerHTML=`<canvas tabindex="0" aria-label="Anteprima del modello. Frecce per ruotare, più o meno per lo zoom, Home per centrare."></canvas>
     <div class="ifv-tools" role="group" aria-label="Vista">
-      ${btn('reset','Ripristina vista e sezione')}${btn('top','Pianta dall’alto',false)}${btn('edges','Mostra spigoli',true)}
-      ${btn('cut','Piano di sezione',false)}${btn('expand','Schermo intero')}
+      ${btn('reset','Ripristina vista e sezione')}${btn('top','Pianta dall’alto',false)}${btn('edges',external?'Reticolo triangolare':'Mostra spigoli',!external)}
+      ${btn('cut','Piano di sezione',false)}${external?btn('filter','Filtra per livello e proprietà',false):''}${btn('expand','Schermo intero')}
     </div>
     <svg class="ifv-axes" viewBox="-33 -33 66 66" aria-hidden="true">
       ${['#b85a57','#329578','#547db3'].map((c,i)=>`<g fill="${c}"><line stroke="${c}" stroke-width="1.6"/><text>${'XYZ'[i]}</text></g>`).join('')}
@@ -466,20 +469,22 @@ export function createViewer(container,data) {
       <output></output>
       ${btn('invert','Inverti lato',false)}${btn('close','Rimuovi sezione')}
     </div>
-    <div class="ifv-help" hidden>Trascina per ruotare. Maiusc + trascinamento per spostare. Rotella o due dita per lo zoom. Seleziona un elemento per vederne i dati. Premi Home per tornare alla vista iniziale.</div>
+    <div class="ifv-help" hidden>Premi la rotella per spostare la vista. Maiusc + rotella premuta per orbitare. Doppio clic con la rotella per centrare il modello. Scorri per lo zoom. Seleziona un elemento per vederne i dati. Premi Home per tornare alla vista iniziale.</div>
     <div class="ifv-question">${btn('help','Comandi del visualizzatore',false)}</div>
     <aside class="ifv-info" hidden>
       <button type="button" class="ifv-cancel" aria-label="Chiudi dettagli">×</button>
       <strong></strong><p></p><dl></dl>
       <div><button type="button" class="ifv-props" aria-expanded="false">Proprietà</button><button type="button" class="ifv-solo">Isola elemento</button></div>
     </aside>`;
-  const canvas=$('canvas'), info=$('.ifv-info'), range=$('input'), axis=$('.ifv-axes'), help=$('.ifv-help');
+  const canvas=$('canvas'), info=$('.ifv-info'), range=$('input[type=range]'), axis=$('.ifv-axes'), help=$('.ifv-help');
   const gl=canvas.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:false});
-  try { scene=prepare(data?.elements||[],!!gl); }
+  if (external && !gl) { destroy(); throw Error('WebGL 2 richiesto'); }
+  try { scene=prepare(data?.elements||[],!!gl,external); }
   catch(e){ fail(e.message); return api; }
   if(gl) {
-    try{gfx=graphics(gl,scene)}
+    try{gfx=external ? external(canvas,gl,scene,invalidate) : graphics(gl,scene)}
     catch(e){
+      if (external) { destroy(); throw e; }
       console.warn(e);
       gl.getExtension('WEBGL_lose_context')?.loseContext();
       fail('Errore grafico. Verifica WebGL 2 e la memoria video disponibile.');
@@ -492,7 +497,7 @@ export function createViewer(container,data) {
   }
 
   const {origin,box}=scene;
-  const cam={w:1,h:1,zoom:1,selected:0,solo:0,edges:true,highlights:new Set(),section:[0,0,0,-1]};
+  const cam={w:1,h:1,zoom:1,selected:0,solo:0,edges:!external,highlights:new Set(),section:[0,0,0,-1]};
   const initialAngle=-1.01, initialElevation=.48;
   let angle=initialAngle, elevation=initialElevation, zoom=1, offset=[0,0,0], cut=false, dim=2, sign=1, pivot=[0,0,0];
   let W=0,H=0,fit=0;
@@ -535,7 +540,8 @@ export function createViewer(container,data) {
     W=root.clientWidth; H=root.clientHeight;
     if(!W||!H) return;
     const ratio=gl ? Math.min(2,Math.sqrt(2600000/(W*H))) : Math.min(1.2,Math.sqrt(800000/(W*H)));
-    cam.w=canvas.width=Math.max(1,Math.round(W*ratio));cam.h=canvas.height=Math.max(1,Math.round(H*ratio));
+    cam.w=Math.max(1,Math.round(W*ratio));cam.h=Math.max(1,Math.round(H*ratio));
+    if (!external) { canvas.width=cam.w; canvas.height=cam.h; }
     invalidate();
   });
   observer.observe(root);
@@ -562,7 +568,7 @@ export function createViewer(container,data) {
       $('.ifv-props').setAttribute('aria-expanded',false);
       $('.ifv-props').textContent='Proprietà';
       dl.replaceChildren();
-      for(const [label,val] of [['Tipo',e.type],['Origine',e.source||'Modello principale'],['GlobalId',e.guid],...Object.entries(e.properties||{})]){
+      for(const [label,val] of [['Tipo',e.type],['Id istanza',e.uid],['Origine',e.source||'Modello principale'],['GlobalId',e.guid],...Object.entries(e.properties||{})]){
         if(val===undefined || val===null || val==='')continue;
         const term=document.createElement('dt'), value=document.createElement('dd');
         term.textContent=label; value.textContent=String(val); dl.append(term,value);
@@ -570,6 +576,67 @@ export function createViewer(container,data) {
       $('.ifv-solo').textContent=cam.solo?'Mostra tutto':'Isola elemento';
     }
     invalidate();
+  }
+  // Filtering is available in the batched That Open scene, including shared instances.
+  let clearFilter=()=>{};
+  if (external) {
+    const panel=document.createElement('div');
+    panel.className='ifv-filter'; panel.hidden=true;
+    panel.innerHTML=`<label>Livello<select><option value="">Tutti i livelli</option></select></label>
+      <label>Proprietà<select></select></label>
+      <label>Valore<input type="search" placeholder="Contiene…" list="ifv-values" autocomplete="off"></label>
+      <datalist id="ifv-values"></datalist>
+      <div><span role="status"></span><button type="button">Azzera</button></div>`;
+    root.append(panel);
+    const [level,field]=panel.querySelectorAll('select'), search=panel.querySelector('input');
+    const properties=new Set(), levels=new Set();
+    for(const {info} of scene.objects) {
+      if(info.level) levels.add(info.level);
+      for(const name of Object.keys(info.properties||{}))properties.add(name);
+    }
+    const sorted=set=>[...set].sort((a,b)=>a.localeCompare(b,'it',{numeric:true}));
+    for(const name of sorted(levels))level.add(new Option(name,name));
+    const options=[['Categoria','pCategory'],['Famiglia','pFamily'],['Tipo','type'],
+      ['Istanza','instance'],['Classe IFC','ifcClass'],['GlobalId','guid']];
+    properties.delete('Category');properties.delete('Family');
+    for(const name of sorted(properties))options.push([name,'p'+name]);
+    for(const [label,id] of options)field.add(new Option(label,id));
+    const value=e=>field.value==='instance' ? [e.name,e.uid].join(' ') :
+      String((field.value.startsWith('p') ? e.properties?.[field.value.slice(1)] : e[field.value]) ?? '');
+    function apply(suggest=false){
+      const text=search.value.trim().toLowerCase(), values=new Set(), keys=new Set();
+      for(const {info} of scene.objects){
+        if(level.value && level.value!==info.level)continue;
+        const val=value(info);
+        if (suggest && val && values.size<200)values.add(val);
+        if(!text || val.toLowerCase().includes(text))keys.add(info.key);
+      }
+      if(suggest)panel.querySelector('datalist').replaceChildren(...sorted(values).map(v=>new Option(v,v)));
+      cam.visible=level.value||text ? keys : null;
+      control('filter').setAttribute('aria-pressed',!!cam.visible);
+      panel.querySelector('span').textContent=fmt.format(keys.size)+' / '+fmt.format(scene.objects.length);
+      select(0);
+    }
+    clearFilter=()=>{
+      panel.hidden=true; control('filter').setAttribute('aria-expanded',false);
+      if(cam.visible){level.value=''; search.value=''; apply(true);}
+    };
+    on(control('filter'),'click',()=>{
+      panel.hidden=!panel.hidden;
+      control('filter').setAttribute('aria-expanded',!panel.hidden);
+      if(!panel.hidden){viewHelp(false);apply(true)}
+    });
+    on(field,'change',()=>{ search.value=''; apply(true); });
+    on(level,'change',()=>apply(true));
+    on(search,'input',()=>apply());
+    on(panel.querySelector('button'),'click',()=>{level.value='';search.value='';apply(true)});
+    on(canvas,'pointerdown',()=>{ panel.hidden=true; control('filter').setAttribute('aria-expanded',false); });
+    on(panel,'keydown',event=>{
+      if(event.key==='Escape'||event.key==='Enter'){
+        panel.hidden=true;control('filter').setAttribute('aria-expanded',false);
+        control('filter').focus(); event.stopPropagation();
+      }
+    });
   }
   function section(value=Number(range.value)){
     const plane=[0,0,0,-1];
@@ -595,12 +662,12 @@ export function createViewer(container,data) {
   function home(){
     angle=initialAngle; elevation=initialElevation; sign=1;
     control('invert').setAttribute('aria-pressed',false);
-    toggleCut(false);setAxis(2);select(0);view();
+    clearFilter();toggleCut(false);setAxis(2);select(0);view();
   }
   api.focus=key=>{
     const el=scene.map.get(key);
     if(!el || failed)return false;
-    cam.solo=el.id; toggleCut(false); select(el.id); view(el.id);
+    clearFilter(); cam.solo=el.id; toggleCut(false); select(el.id); view(el.id);
     return true;
   };
   api.highlight=keys=>{cam.highlights=new Set(keys||[]);invalidate()};
@@ -640,7 +707,7 @@ export function createViewer(container,data) {
   });
   on(root,'fullscreenchange',()=>control('expand').setAttribute('aria-label',document.fullscreenElement===root?'Riduci':'Schermo intero'));
   const points=new Map();
-  let moved=false,pan=false,start;
+  let moved=false,pan=false,start,middleClick;
   const scale=()=>W*cam.zoom/cam.w;
   const shift=(dx,dy)=>{offset[0]-=dx/scale();offset[1]+=dy/scale();invalidate()};
   function magnify(mult,x=W/2,y=H/2){
@@ -658,7 +725,8 @@ export function createViewer(container,data) {
   on(canvas,'contextmenu',e=>e.preventDefault());
   on(canvas,'pointerdown',e=>{
     if(!points.size){
-      moved=false;pan=e.shiftKey||e.button===2||e.button===1; start=coords(e);
+      moved=false;pan=e.button===1 ? !e.shiftKey : e.shiftKey||e.button===2; start=coords(e);
+      if(e.button===1) e.preventDefault();
       canvas.focus({preventScroll:true}); viewHelp(false);
     } else moved=true;
     canvas.setPointerCapture(e.pointerId); points.set(e.pointerId,coords(e));
@@ -677,7 +745,13 @@ export function createViewer(container,data) {
   });
   on(canvas,'lostpointercapture',e=>points.delete(e.pointerId));
   on(canvas,'pointerup',e=>{
-    if(!points.delete(e.pointerId)||moved||pan||!gfx)return;
+    if(!points.delete(e.pointerId)||moved||!gfx)return;
+    if(e.button===1 && !e.shiftKey) {
+      if(middleClick && e.timeStamp-middleClick.time<400 && distance(start,middleClick.start)<6) {
+        view(cam.solo); middleClick=null;
+      } else middleClick={time:e.timeStamp,start};
+    }
+    if(pan || e.button!==0)return;
     const [x,y]=coords(e);
     if(x>=0&&x<W&&y>=0&&y<H) select(gfx.pick(Math.floor(x*cam.w/W),Math.floor(y*cam.h/H)));
   });

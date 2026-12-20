@@ -4,11 +4,17 @@
 
 1. Chiudi Revit ed esegui `Install.cmd` nella cartella principale del pacchetto. Se usi i [sorgenti GitHub](../README.md), compila prima la DLL per ogni anno installato. Il pacchetto Windows precompilato include già le DLL.
 2. Apri il progetto in Revit. Verifica che i workset e i collegamenti necessari siano caricati. Se vuoi pubblicare lo stato del centrale, aggiorna la copia locale con il flusso concordato nel progetto.
-3. Scegli **Moduli aggiuntivi → Strumenti esterni → IFSee Sync**. Il comando è in sola lettura. Non salva il documento, non prende in prestito elementi, non carica workset e non sincronizza il centrale.
+3. Nel pannello **Moduli aggiuntivi → IFSee** scegli **Sync** oppure **Sync CUDA**. Il comando esistente **Strumenti esterni → IFSee Sync** resta disponibile ed equivale a **Sync**. Entrambi i percorsi operano in sola lettura. Non salvano il documento, non prendono in prestito elementi, non caricano workset e non sincronizzano il centrale.
 4. Attendi la fine della lettura. Per interromperla tieni premuto **Esc** fino al controllo successivo tra elementi. La lettura e la triangolazione impegnano il thread principale di Revit. L'indicizzazione in RocksDB e la pubblicazione proseguono nel processo separato.
 5. Controlla lo stato dell'importazione e gli avvisi nella [dashboard locale](http://127.0.0.1:8741/). Se il browser non si apre, avvia `%LOCALAPPDATA%\IFSee\Sync\start.cmd` e apri l'indirizzo. La presenza di un pacchetto in coda non certifica il completamento dell'importazione.
 
 La DLL di anteprima non ha una firma digitale. Verifica la provenienza del pacchetto e segui le procedure previste dal tuo amministratore per i componenti aggiuntivi Revit.
+
+## Quale pulsante usare
+
+**Sync** usa il percorso predefinito. **Sync CUDA**, riconoscibile dal fulmine, richiede al servizio sperimentale di preparare le mesh idonee con la GPU NVIDIA solo per questa acquisizione. L'estrazione in Revit è identica e il riuso delle geometrie funziona anche passando da un pulsante all'altro. Una versione invariata o una modifica di soli dati può non richiedere alcun calcolo GPU.
+
+Solo **Sync CUDA** aggiunge `"ifcBackend": "cuda"` in `header.json` e `meta.json`. La voce `Requested IFC backend: cuda` nel registro di acquisizione conferma la richiesta. L'uso effettivo della GPU dipende dalle mesh e dal driver. Il servizio può ripiegare sulla CPU. Per il confronto dei tempi vedi la [guida CUDA](../CUDA.md).
 
 ## Acquisizione incrementale
 
@@ -52,19 +58,20 @@ Il comando deposita `header.json`, `elements.ndjson` e `meta.json` sotto `%LOCAL
 
 Il formato 1 contiene mesh complete. Il formato 2 include `captureBase` e righe con `reuse=true` al posto dei vertici e degli indici. Il servizio controlla identità, numero di righe e byte prima di pubblicare la versione. Una versione rifiutata non sostituisce la precedente. Per riprovare esegui una nuova acquisizione.
 
-Con il servizio 0.6 già installato, puoi registrare il comando da PowerShell nella cartella `bridge`.
+Con il servizio sperimentale 0.6.1 già installato, puoi registrare i comandi da PowerShell nella cartella `bridge`. Usa la DLL corrispondente alla versione di Revit installata.
 
     .\Install.ps1 -Year 2025
     .\Install.ps1 -Year 2026
 
 Per ricompilare una singola DLL usa `.\Install.ps1 -Year 2025 -Rebuild` con .NET SDK 8 e Revit installato. Per installazioni personalizzate aggiungi `-RevitDir` con il percorso della cartella che contiene RevitAPI.dll e RevitAPIUI.dll. Le librerie Autodesk sono fornite dall'installazione di Revit.
 
-Per rimuovere solo il comando, chiudi Revit e rimuovi il manifest `%APPDATA%\Autodesk\Revit\Addins\<anno>\IFSee.Sync.addin` e la DLL `%LOCALAPPDATA%\IFSee\Sync\bridge\<anno>\IFSee.Sync.dll`. Il database delle versioni resta disponibile.
+Per rimuovere i comandi installati da sorgente, chiudi Revit e rimuovi i due manifest `IFSee.Sync.addin` e `IFSee.Sync.Ribbon.addin` da `%APPDATA%\Autodesk\Revit\Addins\<anno>\`, poi la DLL condivisa `%LOCALAPPDATA%\IFSee\Sync\bridge\<anno>\IFSee.Sync.dll`. Il database delle versioni resta disponibile. Per tornare alla versione precedente dopo un aggiornamento usa il ripristino del pacchetto.
 
 ## Verifica di accettazione su Windows
 
 | Prova | Risultato richiesto |
 | --- | --- |
+| Avvio di Revit e alternanza Sync → Sync CUDA → Sync | Due pulsanti affiancati nel pannello IFSee. La richiesta CUDA compare solo nel secondo registro di acquisizione |
 | Due copie locali dello stesso centrale su una postazione | Stesso identificatore di modello, nessuna richiesta di prestito o di sincronizzazione |
 | Copia staccata | Cronologia separata e avviso di sessione |
 | Collegamento ripetuto, ruotato e specchiato | Posizioni corrette nelle sezioni, identificatori IFC distinti e stabili |

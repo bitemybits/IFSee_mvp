@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>IFSee Sync Ribbon</Name>
+    <Assembly>IFSee.Sync.dll</Assembly>
+    <AddInId>AE80E391-7911-4177-82A4-A4A9460C3B09</AddInId>
+    <FullClassName>IFSee.Sync.Ribbon</FullClassName>
+    <VendorId>BTWY</VendorId>
+    <VendorDescription>BIMTHISWAY</VendorDescription>
+  </AddIn>
+</RevitAddIns>

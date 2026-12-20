@@ -26,72 +26,80 @@ if ($Rebuild) {
 if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
     throw "Missing $binary. Use the complete release package or -Rebuild with the .NET 8 SDK."
 }
-if ([Reflection.AssemblyName]::GetAssemblyName($binary).Name -ne 'IFSee.Sync') {
-    throw "Unexpected bridge assembly in $binary."
+$identity = [Reflection.AssemblyName]::GetAssemblyName($binary)
+if ($identity.Name -ne 'IFSee.Sync' -or $identity.Version.ToString() -ne '0.6.1.1') {
+    throw "Unexpected bridge assembly in $binary. Rebuild both Sync commands before installing."
 }
 
-function Read-IFSeeManifest([string]$Path) {
+function Read-IFSeeManifest([string]$Path, $Spec, [string]$Expected = '') {
     $doc = [System.Xml.XmlDocument]::new()
     $doc.XmlResolver = $null
     $doc.Load($Path)
     $nodes = $doc.SelectNodes('/RevitAddIns/AddIn')
-    if ($nodes.Count -ne 1 -or $doc.SelectNodes('/RevitAddIns/AddIn/AddInId').Count -ne 1 -or
-        $doc.SelectSingleNode('/RevitAddIns/AddIn/AddInId').InnerText.Trim() -ne 'C66AA3EC-42C0-4225-8FC3-09443113BDD8') {
+    if ($nodes.Count -ne 1 -or $nodes.Item(0).GetAttribute('Type') -cne $Spec.Type -or
+        $doc.SelectNodes('/RevitAddIns/AddIn/AddInId').Count -ne 1 -or
+        $doc.SelectSingleNode('/RevitAddIns/AddIn/AddInId').InnerText.Trim() -ne $Spec.Id -or
+        $doc.SelectNodes('/RevitAddIns/AddIn/FullClassName').Count -ne 1 -or
+        $doc.SelectSingleNode('/RevitAddIns/AddIn/FullClassName').InnerText -cne $Spec.Class) {
         throw "Il manifest appartiene a un altro comando o non contiene un solo AddInId IFSee. File invariato: $Path"
+    }
+    $assemblies = $doc.SelectNodes('/RevitAddIns/AddIn/Assembly')
+    if ($assemblies.Count -ne 1 -or ($Expected -and $assemblies.Item(0).InnerText -cne $Expected)) {
+        throw "Verifica manifest Revit fallita: $Path"
     }
     return $doc
 }
 
-function Test-IFSeeManifest([string]$Path, [string]$Expected) {
-    $doc = Read-IFSeeManifest $Path
-    $assembly = $doc.SelectSingleNode('/RevitAddIns/AddIn/Assembly')
-    if ($null -eq $assembly -or $assembly.InnerText -cne $Expected -or
-        $doc.SelectNodes('/RevitAddIns/AddIn/Assembly').Count -ne 1 -or
-        $doc.SelectSingleNode('/RevitAddIns/AddIn/FullClassName').InnerText -ne 'IFSee.Sync.CaptureCommand') {
-        throw "Verifica manifest Revit fallita: $Path"
-    }
-}
-
-[string]$folder = Join-Path $env:LOCALAPPDATA "IFSee\Sync\bridge\$Year"
-[string]$manifestFolder = Join-Path $env:APPDATA "Autodesk\Revit\Addins\$Year"
-[string]$destination = [IO.Path]::Combine($folder,'IFSee.Sync.dll')
-[string]$target = [IO.Path]::Combine($manifestFolder,'IFSee.Sync.addin')
-$manifest = Read-IFSeeManifest ([IO.Path]::Combine($PSScriptRoot,'IFSee.Sync.addin'))
-$assemblyNodes = $manifest.SelectNodes('/RevitAddIns/AddIn/Assembly')
-if ($assemblyNodes.Count -ne 1) { throw 'Il modello di manifest deve avere un solo nodo Assembly.' }
-# Invoke the real .NET setter. Avoid Windows PowerShell's adapted XML child setter.
-$assemblyNodes.Item(0).set_InnerText([string]$destination)
-if ([IO.File]::Exists($target)) { [void](Read-IFSeeManifest $target) }
+$folder = Join-Path $env:LOCALAPPDATA "IFSee\Sync\bridge\$Year"
+$manifestFolder = Join-Path $env:APPDATA "Autodesk\Revit\Addins\$Year"
+$destination = Join-Path $folder 'IFSee.Sync.dll'
+$specs = @(
+    @{ File='IFSee.Sync.addin'; Type='Command'; Class='IFSee.Sync.CaptureCommand'; Id='C66AA3EC-42C0-4225-8FC3-09443113BDD8' }
+    @{ File='IFSee.Sync.Ribbon.addin'; Type='Application'; Class='IFSee.Sync.Ribbon'; Id='AE80E391-7911-4177-82A4-A4A9460C3B09' }
+)
 [void][IO.Directory]::CreateDirectory($folder)
 [void][IO.Directory]::CreateDirectory($manifestFolder)
-$nonce = [guid]::NewGuid().ToString('N')
-$temporary = $target + '.' + $nonce + '.tmp'
-$backup = $target + '.' + $nonce + '.bak'
+$nonce = '.' + [guid]::NewGuid().ToString('N')
+$files = @($destination)
+$installed = [Collections.Generic.Stack[string]]::new()
 try {
-    $manifest.Save([string]$temporary)
-    Test-IFSeeManifest $temporary $destination
+    # Stage and validate both registrations before replacing the loaded command.
+    foreach ($spec in $specs) {
+        $target = Join-Path $manifestFolder $spec.File
+        $files += $target
+        if ([IO.File]::Exists($target)) { [void](Read-IFSeeManifest $target $spec) }
+        $doc = Read-IFSeeManifest (Join-Path $PSScriptRoot $spec.File) $spec 'IFSee.Sync.dll'
+        $doc.SelectSingleNode('/RevitAddIns/AddIn/Assembly').set_InnerText([string]$destination)
+        $tmp = $target + $nonce + '.tmp'
+        $doc.Save([string]$tmp)
+        [void](Read-IFSeeManifest $tmp $spec $destination)
+    }
     $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
-    if (-not [IO.File]::Exists($destination) -or
-        (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $hash) {
-        [IO.File]::Copy([string]$binary, $destination, $true)
+    [IO.File]::Copy($binary, $destination + $nonce + '.tmp')
+    foreach ($target in $files) {
+        $tmp = $target + $nonce + '.tmp'
+        if ([IO.File]::Exists($target)) {
+            [IO.File]::Replace($tmp, $target, $target + $nonce + '.bak')
+        } else {
+            [IO.File]::Move($tmp, $target)
+        }
+        $installed.Push($target)
+        if ($target -eq $destination -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $hash) {
+            throw "Verifica DLL fallita per Revit $Year."
+        }
     }
-    if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $hash) {
-        throw "Verifica DLL fallita per Revit $Year."
+    foreach ($spec in $specs) {
+        [void](Read-IFSeeManifest (Join-Path $manifestFolder $spec.File) $spec $destination)
     }
-    if ([IO.File]::Exists($target)) {
-        [void](Read-IFSeeManifest $target)
-        [IO.File]::Replace($temporary,$target,$backup)
-    } else {
-        [IO.File]::Move($temporary,$target)
+} catch {
+    foreach ($target in $installed) {
+        $backup = $target + $nonce + '.bak'
+        if ([IO.File]::Exists($backup)) { [IO.File]::Copy($backup, $target, $true) }
+        else { [IO.File]::Delete($target) }
     }
-    try {
-        Test-IFSeeManifest $target $destination
-    } catch {
-        if ([IO.File]::Exists($backup)) { [IO.File]::Copy($backup,$target,$true) }
-        throw
-    }
-    if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+    throw
 } finally {
-    if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    foreach ($target in $files) { [IO.File]::Delete($target + $nonce + '.tmp') }
 }
+foreach ($target in $files) { [IO.File]::Delete($target + $nonce + '.bak') }
 Write-Host "IFSee Sync | Revit $Year | DLL e manifest verificati."

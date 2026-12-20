@@ -1,10 +1,11 @@
 """Freeze the actual demo database and three checked IFC exports into a portable HTML."""
 from pathlib import Path
+import argparse
 import base64
+import html as markup
 import gzip
 import json
 import re
-import sys
 import tempfile
 
 from ifsee.capture import encode
@@ -19,7 +20,7 @@ def text(script):
     return (WEB/script).read_text(encoding="utf8")
 
 
-def generate(out):
+def generate(out, viewer_dir=None):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repository(Path(tmp)/"data")
         fixtures = {}
@@ -51,6 +52,27 @@ def generate(out):
         "La pubblicazione avviene al primo download della versione e ha un tempo separato.",
         "I tempi sono stati misurati durante la creazione della demo. I tre file IFC sono incorporati nella pagina.").replace(
         "timer = setTimeout(poll, active.length || downloads.size ? 1200 : (document.hidden ? 15000 : 4000));","")
+    if viewer_dir:
+        source = (viewer_dir/"viewer.js").read_bytes()
+        licenses = (viewer_dir/"licenses.txt").read_text(encoding="utf-8")
+        html = html.replace("</body>", '<template id="thatopen-licenses"><pre>' +
+                            markup.escape(licenses) + '</pre></template></body>')
+        packed = base64.b64encode(gzip.compress(source, compresslevel=9, mtime=0)).decode()
+        app = """
+let bundled;
+async function thatOpenModule(){
+  if (!bundled) {
+    const bytes = Uint8Array.from(atob('__ENGINE__'), c=>c.charCodeAt(0));
+    const body = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const module = new Blob([await new Response(body).arrayBuffer()], {type:'text/javascript'});
+    const url = URL.createObjectURL(module);
+    try { bundled = await import(url); } finally { URL.revokeObjectURL(url); }
+  }
+  return bundled;
+}
+""".replace("__ENGINE__", packed) + app.replace("import('./thatopen/viewer.js')","thatOpenModule()").replace(
+            "if (location.protocol !== 'file:') {", "{").replace(
+            "localStorage.getItem('ifsee.engine') === 'thatopen'", "localStorage.getItem('ifsee.engine') !== 'ifsee'")
     script="""
 const packed = Uint8Array.from(atob('__PAYLOAD__'), c=>c.charCodeAt(0));
 const archive = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
@@ -72,4 +94,8 @@ __APP__
 
 
 if __name__ == "__main__":
-    generate(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--viewer-dir", type=Path, help="Bundle That Open and the license notices")
+    args = parser.parse_args()
+    generate(args.out, args.viewer_dir)

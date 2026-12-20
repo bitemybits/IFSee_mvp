@@ -5,7 +5,22 @@ param([switch]$OpenFolder)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'IFSee\Sync'
-Write-Output 'IFSee Sync | Capture 0.6 | registration on disk'
+Write-Output 'IFSee Sync | Capture 0.6.1 | registration on disk'
+function Test-IFSeeEntry([string]$File, [string]$Type, [string]$Id, [string]$Class, [string]$Target) {
+    if (-not [IO.File]::Exists($File)) { return $false }
+    $xml = [System.Xml.XmlDocument]::new()
+    $xml.XmlResolver = $null
+    $xml.Load($File)
+    $tag = '/RevitAddIns/AddIn'
+    return ($xml.SelectNodes($tag).Count -eq 1 -and
+            $xml.SelectSingleNode($tag).GetAttribute('Type') -ceq $Type -and
+            $xml.SelectNodes("$tag/AddInId").Count -eq 1 -and
+            $xml.SelectSingleNode("$tag/AddInId").InnerText.Trim() -eq $Id -and
+            $xml.SelectNodes("$tag/FullClassName").Count -eq 1 -and
+            $xml.SelectSingleNode("$tag/FullClassName").InnerText -ceq $Class -and
+            $xml.SelectNodes("$tag/Assembly").Count -eq 1 -and
+            $xml.SelectSingleNode("$tag/Assembly").InnerText -eq $Target)
+}
 foreach ($year in '2025','2026') {
     $file = Join-Path $env:APPDATA "Autodesk\Revit\Addins\$year\IFSee.Sync.addin"
     $target = Join-Path $root "bridge\$year\IFSee.Sync.dll"
@@ -15,15 +30,13 @@ foreach ($year in '2025','2026') {
             Write-Output "Revit $year | no per-user IFSee Sync manifest"
             continue
         }
-        $xml = [System.Xml.XmlDocument]::new()
-        $xml.XmlResolver = $null
-        $xml.Load([string]$file)
-        $tag = '/RevitAddIns/AddIn'
-        if ($xml.SelectNodes($tag).Count -ne 1 -or
-            $xml.SelectSingleNode("$tag/AddInId").InnerText.Trim() -ne 'C66AA3EC-42C0-4225-8FC3-09443113BDD8' -or
-            $xml.SelectSingleNode("$tag/FullClassName").InnerText.Trim() -ne 'IFSee.Sync.CaptureCommand' -or
-            $xml.SelectSingleNode("$tag/Assembly").InnerText.Trim() -ne $target) {
+        if (-not (Test-IFSeeEntry $file 'Command' 'C66AA3EC-42C0-4225-8FC3-09443113BDD8' 'IFSee.Sync.CaptureCommand' $target)) {
             Write-Output "Revit $year | unexpected manifest. Review $file"
+            continue
+        }
+        $ribbon = Join-Path (Split-Path -Parent $file) 'IFSee.Sync.Ribbon.addin'
+        if (-not (Test-IFSeeEntry $ribbon 'Application' 'AE80E391-7911-4177-82A4-A4A9460C3B09' 'IFSee.Sync.Ribbon' $target)) {
+            Write-Output "Revit $year | missing or unexpected ribbon manifest. Review $ribbon"
             continue
         }
         if (-not [IO.File]::Exists($target)) {
@@ -31,9 +44,16 @@ foreach ($year in '2025','2026') {
             continue
         }
         $ver = [Reflection.AssemblyName]::GetAssemblyName($target).Version
+        if ($ver.ToString() -ne '0.6.1.1') {
+            Write-Output "Revit $year | unexpected bridge version $ver"
+            continue
+        }
+        if (-not [IO.File]::Exists($binary)) {
+            $binary = Join-Path $PSScriptRoot "payload\bridge\$year\IFSee.Sync.dll"
+        }
         $same = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $binary).Hash
         if ($same) {
-            Write-Output "Revit $year | $ver | manifest OK | matches package"
+            Write-Output "Revit $year | $ver | command and ribbon OK | matches package"
         } else {
             Write-Output "Revit $year | $ver | registered DLL differs from package"
         }
@@ -48,7 +68,7 @@ if ([IO.Directory]::Exists($dir)) {
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
 if ($null -eq $latest) {
-    Write-Output 'No capture log found. Restart Revit after the update and run Add-Ins > External Tools > IFSee Sync.'
+    Write-Output 'No capture log found. Restart Revit after the update and run Add-Ins > IFSee > Sync or Sync CUDA.'
 } else {
     Write-Output "Latest log | $($latest.FullName)"
     Get-Content -LiteralPath $latest.FullName -Encoding UTF8 | Where-Object {

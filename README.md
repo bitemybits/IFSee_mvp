@@ -1,8 +1,10 @@
 # IFSee
 
-**CUDA experiment** · [Run the isolated CPU, C++ and CUDA comparison](sync/CUDA.md). This branch keeps CPU conversion as the default. Windows GPU performance still needs measurement.
+## IFSee Sync 0.6.1-preview.1 · Sync CUDA and That Open
 
-## IFSee Sync 0.6.0-preview.1 · Incremental Revit capture
+The experimental branch adds **Add-Ins → IFSee → Sync** and **Sync CUDA** to Revit 2025 and 2026. The standard button keeps the CPU workflow. The second requests CUDA for eligible meshes in one IFC job. Revit still performs the capture. **Dettagli** reports actual backend counts, including fallback or reuse. [Compare CPU, C++ and CUDA](sync/CUDA.md) before deciding which command to use. There is no measured NVIDIA speedup yet.
+
+Use the selector below the WebUI model to switch from IFSee to **That Open**. Both viewers use local geometry and support dark and light modes, selection, isolation and section planes. The That Open viewer also filters by level, category, family, type, instance, IFC class and captured parameters. The original single-file demo linked below shows the baseline viewer. Use the [source build instructions](sync/README.md) for the latest offline viewer.
 
 [Offline demo](demo/IFSee-Demo.html) · [Setup and upgrade](sync/README.md) · [Revit bridge](sync/bridge/README.md) · [Test guide](sync/TEST.md)
 
@@ -12,7 +14,7 @@ The bridge tracks edits, undo and redo between saves. It checks element and type
 
 Open the preview and **Screener** during background IFC4 conversion. Compatible data changes can be applied without writing new meshes. Changes in membership or incompatible properties can still require rebuilding the IFC. The dashboard shows conversion progress, category mappings, parameter coverage and light and dark themes.
 
-The offline Windows update supports 0.4.0-preview.1, 0.4.1-preview.1 and 0.5.0-preview.1. It updates the local service and existing per-user Sync add-ins for Revit 2025 and 2026. The new C++ validator runs in the IFC worker. Live testing with a real RVT on Windows is still needed.
+The offline Windows update supports 0.4.0-preview.1, 0.4.1-preview.1, 0.5.0-preview.1 and 0.6.0-preview.1. It updates the local service and existing per-user Sync add-ins for Revit 2025 and 2026. The new C++ validator runs in the IFC worker. Live testing with a real RVT on Windows is still needed.
 
 Save the demo HTML file and open it locally in a modern browser. The Italian dashboard includes three synthetic revisions of Padiglione Léman. Try a section cut, locate missing properties with **Screener**, or download a revision as IFC4 and its issues as CSV. The standalone demo uses recorded data. Run the [local service](sync/) to see live progress.
 

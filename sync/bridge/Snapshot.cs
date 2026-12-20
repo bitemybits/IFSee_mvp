@@ -10,7 +10,8 @@ internal enum QueueOutcome { Queued, Failed, Cancelled }
 
 internal static class Snapshot
 {
-    internal static QueueOutcome Submit(Document doc, string root, Func<int, string, bool> approve, out string message)
+    internal static QueueOutcome Submit(Document doc, string root, Func<int, string, bool> approve, out string message,
+                                        bool cuda = false)
     {
         message = "";
         string inbox = Path.Combine(root, "inbox");
@@ -26,6 +27,11 @@ internal static class Snapshot
             Directory.CreateDirectory(staging);
             log.Stage = "read project header";
             var header = ModelInfo.Header(doc, start);
+            if (cuda)
+            {
+                header["ifcBackend"] = "cuda";
+                log.Write("Requested IFC backend: cuda");
+            }
             log.Write($"Revit {header["revitVersion"]} | identity {header["identityKind"]} | workshared {header["workshared"]}");
             log.Stage = "write project header";
             WriteJson(staging, "header.json", header);

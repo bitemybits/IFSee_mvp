@@ -1,6 +1,13 @@
-# Collaudo di IFSee Sync 0.6.0-preview.1
+# Collaudo di IFSee Sync 0.6.1-preview.1
 
 Prove eseguite con dati sintetici su Linux x64. Il server e il database usati sono reali. Le DLL per Revit richiedono ancora un collaudo sul posto con Windows e un modello RVT.
+
+## Verifiche per la versione sperimentale
+
+- Esegui `python -B -m unittest discover -s tests` e `python -B -m unittest discover -s packaging/update`. Per il test nativo della GPU segui [CUDA.md](CUDA.md). I test che richiedono le DLL o una GPU possono essere saltati in assenza dei componenti.
+- Con il modulo That Open compilato e `python -m ifsee --demo` attivo, esegui `python tests/thatopen_browser.py`. Verifica il cambio del visualizzatore, la selezione, il filtro di livello e proprietà, il cambio di versione, il tema e l’assenza di richieste esterne. Prova anche `python tests/progress_browser.py` per i conteggi CUDA e il ripiego sulla CPU.
+- In Revit esegui Sync su un modello di prova, modifica una forma complessa e scegli Sync CUDA. Controlla in Dettagli quante mesh hanno usato la GPU. Ripeti senza modifiche e poi dopo una modifica ai soli dati. Una geometria riutilizzata non dimostra un guadagno CUDA.
+- Il collaudo automatico usa una simulazione del driver CUDA. La prova su GPU NVIDIA, l’interfaccia di Revit e l’installazione Windows restano da verificare sul posto.
 
 ## Risultati
 
