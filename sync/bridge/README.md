@@ -10,6 +10,18 @@
 
 La DLL di anteprima non ha una firma digitale. Verifica la provenienza del pacchetto e segui le procedure previste dal tuo amministratore per i componenti aggiuntivi Revit.
 
+## Acquisizione incrementale
+
+1. Esegui IFSee Sync e attendi che la versione compaia in Cronologia. Puoi ripetere il comando anche durante la conversione IFC.
+2. Ripeti sullo stesso documento aperto, senza modifiche. In **Dettagli** verifica quante geometrie sono state riutilizzate. Nel file `diagnostics/capture-*.log` i contatori sono `reused` ed `extracted`.
+3. Modifica un elemento, poi annulla la modifica e ripeti il comando dopo ogni operazione. Confronta proprietà, posizioni ed eventuali fori nel modello principale e nei link. La modifica di una porta può richiedere di rileggere anche la parete che la ospita.
+
+Il comando rilegge inventario e parametri. Conserva in memoria identificativi, versioni e dipendenze dell’ultimo documento acquisito. Segue l’evento Revit `DocumentChanged` per le modifiche tra salvataggi, inclusi annullamento e ripetizione. La conferma del servizio in `data/capture-base` indica che la versione utilizzata per il riuso è presente nel catalogo.
+
+Una nuova sessione, un altro documento, la mancanza della conferma o modifiche di famiglia, gruppo o assieme possono comportare una lettura completa. Le versioni di elemento non disponibili richiedono una lettura della geometria. Posizionamento, revisione del link e workset chiusi devono corrispondere. I link con modifiche non salvate vengono riletti. Un elemento assente dall’inventario corrente resta escluso.
+
+Per una prova di confronto crea un file vuoto `%LOCALAPPDATA%\IFSee\Sync\force-full.flag` ed esegui il comando. Finché il file esiste il comando rilegge tutte le geometrie. Eliminalo per riattivare il riuso. Il confronto e la verifica IFC restano attivi in entrambi i casi.
+
 ## Versioni condivise
 
 Ogni acquisizione rappresenta il **documento aperto in quel momento**, comprese le modifiche locali non salvate. Una revisione riporta il GUID della versione, il numero di salvataggi e il suffisso `+local` per modifiche in memoria. Più acquisizioni nello stesso intervallo di salvataggio possono riportare la stessa revisione Revit. Il processo locale mantiene la propria cronologia.
@@ -29,7 +41,7 @@ Il campo `modelId` contiene un'impronta dei valori della tabella. La cronologia 
 - Il comando legge le istanze RVT caricate, incluse le sovrapposizioni dirette. Scende nelle associazioni annidate accessibili all'API. Le sovrapposizioni annidate sono escluse secondo le regole di Revit.
 - Per ogni occorrenza concatena i posizionamenti delle istanze e delle famiglie. Le coordinate sono in metri, rispetto all'origine interna del documento principale. Il verso dei triangoli viene invertito per le trasformazioni speculari. Il sistema di coordinate cartografiche e il nord reale non vengono esportati come georeferenziazione IFC.
 - Il percorso delle istanze, l'identità dei documenti e l'UID dell'elemento distinguono più inserimenti dello stesso file. I nomi dei livelli sono quelli dei documenti di origine.
-- Il comando analizza l'intero inventario accessibile a ogni acquisizione, indipendentemente dal ritaglio della vista. L'aggiornamento incrementale è gestito dal processo locale. Gli elementi disponibili in opzioni progettuali o fasi diverse possono comparire insieme.
+- Il comando analizza l'intero inventario accessibile a ogni acquisizione, indipendentemente dal ritaglio della vista. Il servizio controlla la versione di base e aggiorna separatamente il modello IFC. Gli elementi disponibili in opzioni progettuali o fasi diverse possono comparire insieme.
 - Il profilo usa la geometria risultante dei solidi e delle mesh. I fori già presenti restano nella superficie triangolata. Il riferimento all'host viene conservato per le famiglie ospitate da pareti. La ricostruzione di tutte le relazioni IFC di apertura, dei tipi e delle stratigrafie richiede un profilo più esteso.
 - Il profilo esclude le annotazioni, le entità spaziali e gli elementi privi di triangoli. Acquisisce i componenti dei gruppi e degli assiemi individualmente. Le categorie senza una corrispondenza specifica diventano `IfcBuildingElementProxy`.
 - Un avviso per workset chiusi, collegamenti non disponibili o errori di acquisizione indica che l'inventario può essere incompleto. Non interpretare l'assenza di elementi come prova della loro eliminazione. Carica le dipendenze e ripeti l'acquisizione prima della consegna.
@@ -38,7 +50,9 @@ Il campo `modelId` contiene un'impronta dei valori della tabella. La cronologia 
 
 Il comando deposita `header.json`, `elements.ndjson` e `meta.json` sotto `%LOCALAPPDATA%\IFSee\Sync\inbox`. Trasforma la cartella temporanea `.partial` in `.ready` solo dopo la chiusura dei file. In caso di annullamento o errore non consegna al servizio una versione tronca. Il contatore `captureSeconds` misura lettura, triangolazione e scrittura dell'inventario. Il servizio calcola separatamente il tempo della fase database.
 
-Con il servizio già installato, puoi registrare il comando da PowerShell nella cartella `bridge`.
+Il formato 1 contiene mesh complete. Il formato 2 include `captureBase` e righe con `reuse=true` al posto dei vertici e degli indici. Il servizio controlla identità, numero di righe e byte prima di pubblicare la versione. Una versione rifiutata non sostituisce la precedente. Per riprovare esegui una nuova acquisizione.
+
+Con il servizio 0.6 già installato, puoi registrare il comando da PowerShell nella cartella `bridge`.
 
     .\Install.ps1 -Year 2025
     .\Install.ps1 -Year 2026

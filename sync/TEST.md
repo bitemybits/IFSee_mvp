@@ -1,4 +1,4 @@
-# Collaudo di IFSee Sync 0.5.0-preview.1
+# Collaudo di IFSee Sync 0.6.0-preview.1
 
 Prove eseguite con dati sintetici su Linux x64. Il server e il database usati sono reali. Le DLL per Revit richiedono ancora un collaudo sul posto con Windows e un modello RVT.
 
@@ -23,6 +23,14 @@ Le tre consegne di esempio sono state riaperte con IfcOpenShell, controllate con
 | V03 | 199 | 821 / 827 | 6 | 5 |
 
 Il controllo delle proprietà verifica la presenza delle informazioni in base al profilo. La verifica di schema non costituisce certificazione IFC o garanzia di equivalenza all'export nativo Autodesk. I tempi della demo non costituiscono un benchmark di Revit.
+
+## Controlli della versione 0.6
+
+La simulazione .NET conta le chiamate a `get_Geometry` con acquisizioni confermate, annullate e fallite. Copre modifica tra salvataggi, cambio di tipo, parete con porta inserita o rimossa, cambio di host, link spostato e workset chiuso. Con `IFSEE_TEST_SPOOL` impostata a una cartella temporanea vuota, il test conserva i primi due pacchetti per provare il ricevitore in un ambiente isolato.
+
+Il ricevitore rifiuta acquisizioni tronche, riferimenti tra progetti, origini sovrascritte e mesh mancanti. La prova controlla anche il recupero dopo un indice danneggiato. I test della dashboard verificano che una versione invariata conservi la vista e che una rimozione ricarichi il modello.
+
+Per provare la stessa suite Linux con il validatore C++ esegui `g++ -shared -fPIC -O3 -fvisibility=hidden -fno-exceptions -fno-rtti -nostdlib native/mesh.cpp -o ifsee/ifsee_mesh.so` in una copia di lavoro, poi ripeti la suite. Le prove di aggiornamento simulano il controllo dei processi Windows e verificano il ripristino se la seconda DLL è bloccata. La prova sul PC con Revit deve includere il [confronto con una lettura completa](bridge/README.md#acquisizione-incrementale).
 
 ## Controlli della versione 0.5
 

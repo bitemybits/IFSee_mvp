@@ -121,4 +121,125 @@ try {
   using var badOutput=new MemoryStream(Array.Empty<byte>(),false);
   using var writer=new Capture();
   Throws<NotSupportedException>(()=>writer.Read(host,badOutput),"output stream failure propagates");
+
+  // Simulate the service accepting each completed inventory and writing its receipt.
+  var rootPath=Path.Combine(tmp.FullName,"repeat");
+  var receipts=Directory.CreateDirectory(Path.Combine(rootPath,"data","capture-base"));
+  var type=new WallType{Id=new(21),UniqueId="T"};
+  var first=Wall(11); first.Type=type.Id; first.UniqueId="A";
+  var second=Wall(12); second.UniqueId="B";
+  var model=new Document{PathName="Incremental.rvt",Elements={first,second,type}};
+  string receipt=Path.Combine(receipts.FullName,ModelInfo.Identity(model).Id+".txt");
+  int captureNumber=0;
+  Dictionary<string,JsonElement> Sync() {
+    if (Snapshot.Submit(model,rootPath,(_,_)=>false,out string error)!=QueueOutcome.Queued)
+        throw new Exception(error);
+    string job=Directory.GetDirectories(Path.Combine(rootPath,"inbox"),"*.ready").Single();
+    var header=JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(job,"meta.json")));
+    var spool=new FileInfo(Path.Combine(job,"elements.ndjson"));
+    var rows=File.ReadLines(spool.FullName).Select(line=>JsonSerializer.Deserialize<JsonElement>(line))
+      .ToDictionary(r=>r.GetProperty("key").GetString()!);
+    var reused=rows.Values.Count(r=>r.TryGetProperty("reuse",out var flag) && flag.GetBoolean());
+    if (header.GetProperty("captureBytes").GetInt64()!=spool.Length ||
+        header.GetProperty("captureCount").GetInt32()!=rows.Count ||
+        header.GetProperty("captureReused").GetInt32()!=reused ||
+        header.GetProperty("captureId").GetString()!=Path.GetFileNameWithoutExtension(job) ||
+        header.GetProperty("format").GetInt32()!=(reused>0?2:1) ||
+        (reused>0 && header.GetProperty("captureBase").GetString()!=File.ReadAllText(receipt)))
+      throw new Exception("Invalid capture envelope");
+    File.WriteAllText(receipt,header.GetProperty("captureId").GetString()!);
+    if (++captureNumber<=2 && Environment.GetEnvironmentVariable("IFSEE_TEST_SPOOL") is {Length:>0} dir)
+      Directory.Move(job,Path.Combine(Directory.CreateDirectory(dir).FullName,Path.GetFileName(job)));
+    else Directory.Delete(job,true);
+    return rows;
+  }
+  Check(Sync().Values.All(r=>r.GetProperty("vertices").GetArrayLength()>0),"first sync reads all geometry");
+  var repeated=Sync();
+  Check(first.GeometryReads==1 && second.GeometryReads==1 && repeated.Values.All(r=>
+      r.GetProperty("reuse").GetBoolean() && !r.TryGetProperty("vertices",out _) &&
+      !r.TryGetProperty("indices",out _) && r.GetProperty("properties").GetProperty("Category").GetString()=="Walls"),
+      "acknowledged repeat sends metadata and never opens unchanged geometry");
+  model.Application.Edit(model,modified:[first.Id]); // Unsaved edit, VersionGuid deliberately unchanged.
+  first.geometry=new(){new Mesh()};
+  var edited=Sync();
+  Check(first.GeometryReads==2 && second.GeometryReads==1 && edited["A"].GetProperty("vertices")[0].GetDouble()==0,
+      "in-session edit only reads the dirty occurrence");
+  first.VersionGuid=Guid.NewGuid();
+  second.Name="Re-read metadata";
+  var versioned=Sync();
+  Check(versioned["A"].TryGetProperty("vertices",out _) && versioned["B"].GetProperty("reuse").GetBoolean() &&
+        versioned["B"].GetProperty("name").GetString()==second.Name,"version change invalidates the mesh while reused metadata stays fresh");
+  model.Application.Edit(model,modified:[type.Id]);
+  Check(Sync()["A"].TryGetProperty("vertices",out _),"type edit refreshes its instance");
+  first.UniqueId="C";
+  Check(Sync()["C"].TryGetProperty("vertices",out _),"numeric ID reuse does not alias an old UID");
+  var added=Wall(13); added.UniqueId="D";
+  model.Elements.Remove(second);
+  model.Elements.Add(added);
+  model.Application.Edit(model,added:[added.Id],deleted:[second.Id]);
+  var changed=Sync();
+  Check(changed.Count==2 && !changed.ContainsKey("B") && changed["D"].TryGetProperty("vertices",out _),
+      "inventory reflects additions and deletions");
+  foreach (Exception fault in new Exception[]{new OperationCanceledException(),new IOException()}) {
+    model.Application.Edit(model,modified:[added.Id]);
+    added.Failure=fault;
+    var result=Snapshot.Submit(model,rootPath,(_,_)=>false,out _);
+    added.Failure=null;
+    Check(result==(fault is IOException ? QueueOutcome.Failed : QueueOutcome.Cancelled) &&
+          Sync()["D"].TryGetProperty("vertices",out _),"dirty occurrence survives "+result);
+  }
+  File.Delete(receipt);
+  Check(Sync().Values.All(r=>r.TryGetProperty("vertices",out _)),"missing service receipt forces a full capture");
+  File.WriteAllText(receipt,Guid.NewGuid().ToString("N"));
+  Check(Sync().Values.All(r=>r.TryGetProperty("vertices",out _)),"different receipt cannot authorize reuse");
+  string force=Path.Combine(rootPath,"force-full.flag");
+  File.WriteAllText(force,"");
+  Check(Sync().Values.All(r=>r.TryGetProperty("vertices",out _)),"forced capture bypasses acknowledged geometry");
+  File.Delete(force);
+  first.VersionGuid=Guid.Empty;
+  Check(Sync()["C"].TryGetProperty("vertices",out _) && Sync()["C"].TryGetProperty("vertices",out _),
+      "unknown element version is never a match");
+  first.VersionGuid=Guid.NewGuid();
+  Sync();
+  var insert=new FamilyInstance{Id=new(19),UniqueId="Door",Host=first,geometry=new(){new Mesh()}};
+  model.Elements.Add(insert);
+  model.Application.Edit(model,added:[insert.Id]);
+  var opening=Sync();
+  Check(opening["C"].TryGetProperty("vertices",out _) && opening["D"].GetProperty("reuse").GetBoolean(),
+      "new insert refreshes its host even when the host is visited first");
+  model.Application.Edit(model,modified:[first.Id]);
+  Check(Sync()["Door"].TryGetProperty("vertices",out _),"host change invalidates its insert");
+  model.Application.Edit(model,modified:[type.Id]);
+  Check(Sync()["Door"].TryGetProperty("vertices",out _),"host type change invalidates its insert");
+  insert.Host=added;
+  model.Application.Edit(model,modified:[insert.Id]);
+  Check(Sync().Values.All(r=>r.TryGetProperty("vertices",out _)),"rehosting invalidates previous and new hosts");
+  model.Elements.Remove(insert);
+  model.Application.Edit(model,deleted:[insert.Id]);
+  Check(Sync()["D"].TryGetProperty("vertices",out _),"deleted insert invalidates former host");
+  var linked=new Document{PathName="Linked.rvt",IsModified=false,Elements={Wall(1)}};
+  Link(model,8,linked,new(3));
+  Sync();
+  Check(Sync().Values.All(r=>r.GetProperty("reuse").GetBoolean()),"stable loaded link is reused");
+  ((RevitLinkInstance)model.GetElement(new(8))!).T=new(-7,0,-1);
+  var moved=Sync().Values.Single(r=>r.GetProperty("source").GetString()!="");
+  Check(moved.GetProperty("vertices")[0].GetDouble()==-2.4384 && moved.GetProperty("indices")[1].GetInt32()==2,
+      "changed link placement invalidates the old mesh and preserves reflection");
+  linked.Version.VersionGUID=Guid.NewGuid();
+  Check(Sync().Values.Single(r=>r.GetProperty("source").GetString()!="").TryGetProperty("vertices",out _),
+      "linked revision change invalidates its cached meshes");
+  var workset=new Workset();
+  linked.IsWorkshared=true;
+  linked.Worksets.Add(workset);
+  Sync();
+  workset.IsOpen=true;
+  Check(Sync().Values.Single(r=>r.GetProperty("source").GetString()!="").TryGetProperty("vertices",out _),
+      "changed workset visibility invalidates linked geometry");
+  linked.IsModified=true;
+  Check(Sync().Values.Single(r=>r.GetProperty("source").GetString()!="").TryGetProperty("vertices",out _),
+      "unsaved linked document reads fresh geometry");
+  ((RevitLinkInstance)model.GetElement(new(8))!).Doc=null;
+  Check(Sync().Values.All(r=>r.GetProperty("source").GetString()==""),"unloaded link drops all linked rows");
+  model.Application.Close(model);
+  Check(Sync().Values.All(r=>r.TryGetProperty("vertices",out _)),"document closing retires the previous cache");
 } finally {tmp.Delete(true);}

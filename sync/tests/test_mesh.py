@@ -45,12 +45,21 @@ class MeshTests(unittest.TestCase):
         for bad in [None, b"", packed[:-1], packed+b"x", b"oops"+packed[4:], packed[:-1]+b"x"]:
             with self.assertRaises(ValueError):
                 unpack(bad)
-        for position, kind, value in [(16,"<d",math.inf), (24,"<d",math.nan), (-4,"<I",3)]:
+
+    def test_packed_and_python_validation_agree(self):
+        # Immutable bytes use the C++ companion when installed. Mutable buffers
+        # always exercise Python, including when both use the same valid CRC.
+        packed = pack(dict(vertices=[-2.e9,0.,0.,1.,0.,0.,0.,2.e9,-0.], indices=[0,1,2]))
+        self.assertEqual(digest(unpack(packed)), digest(unpack(bytearray(packed))))
+        for position, kind, value in [(16,"<d",math.inf), (24,"<d",math.nan), (32,"<d",-math.inf),
+                                      (80,"<d",2.e9+1), (16,"<d",-2.e9-1),
+                                      (-12,"<I",0xffffffff), (-4,"<I",3)]:
             blob = bytearray(packed)
             struct.pack_into(kind, blob, position, value)
             struct.pack_into("<I",blob,12,crc32(blob[16:]))
-            with self.assertRaises(ValueError):
-                unpack(blob)
+            for buf in (blob, bytes(blob)):
+                with self.assertRaises(ValueError):
+                    unpack(buf)
 
     def test_preview_loads_each_shape_once(self):
         rows, meshes = boxes()
@@ -133,6 +142,18 @@ def check_browser(chromium):
                 assert page.locator(".ifv-info strong").inner_text()==f"Muro {i}"
             assert not errors, errors
             page.evaluate("app.destroy()")
+            if not software:
+                # A failed GPU allocation leaves the canvas blank without a JS exception.
+                page.evaluate("""()=>{
+                  const proto=WebGL2RenderingContext.prototype, upload=proto.bufferData;
+                  proto.bufferData=function(){proto.bufferData=upload; this.bufferData(-1,0,0);};
+                  window.app=createViewer(document.querySelector('#model'),{elements:[
+                    {key:'a',vertices:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]}
+                  ]});
+                }""")
+                assert 'memoria video' in page.locator('.ifv-message').inner_text(timeout=2000)
+                assert not page.locator('canvas').count()
+                page.evaluate("app.destroy()")
             page.close()
         browser.close()
     print("PASS fragmented mesh stream, GPU and software picking, isolation and theme redraw")

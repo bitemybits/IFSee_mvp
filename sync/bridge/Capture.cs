@@ -13,7 +13,13 @@ internal sealed class Capture : IDisposable
     readonly List<string> warnings = new();
     readonly CaptureLog log;
     int skipped, faceFallback, optionalErrors;
-    internal Capture(CaptureLog? diagnostics = null) => log = diagnostics ?? new CaptureLog();
+    readonly CaptureCache? cache;
+    internal Capture(CaptureLog? diagnostics = null, CaptureCache? cache = null)
+    {
+        log = diagnostics ?? new CaptureLog();
+        this.cache = cache;
+    }
+    internal int Reused { get; private set; }
     internal int Skipped => skipped;
     internal int MetadataErrors => optionalErrors;
     static bool Recoverable(Exception ex) => ex is NullReferenceException or InvalidDataException
@@ -59,10 +65,10 @@ internal sealed class Capture : IDisposable
 
         log.Stage = "worksets";
         var worksets = new Dictionary<WorksetId, string>();
+        var closed = new List<string>();
         if (doc.IsWorkshared)
         {
             using var sets = new FilteredWorksetCollector(doc);
-            var closed = new List<string>();
             foreach (Workset workset in sets.OfKind(WorksetKind.UserWorkset))
             {
                 if (workset?.Id is not { } ws)
@@ -77,6 +83,8 @@ internal sealed class Capture : IDisposable
                 warnings.Add($"{title}: {closed.Count} closed worksets. Snapshot is incomplete. " +
                              string.Join(", ", closed.Take(8)) + (closed.Count > 8 ? " …" : ""));
         }
+
+        bool reuse = cache?.BeginScope(doc, source, world, closed) == true;
 
         // Do not filter by the active view: otherwise a crop or temporary hide would
         // masquerade as a deletion in the next revision.
@@ -99,7 +107,7 @@ internal sealed class Capture : IDisposable
                 if (category is null || category.CategoryType != CategoryType.Model) continue;
                 var bic = category.BuiltInCategory;
                 log.Category = bic.ToString();
-                row = Extract(doc, e, category, bic, source, world, worksets);
+                row = Extract(doc, e, category, bic, source, world, worksets, reuse);
             }
             catch (Exception ex) when (Recoverable(ex))
             {
@@ -197,28 +205,40 @@ internal sealed class Capture : IDisposable
     static string Key(string source, string uid) => string.IsNullOrEmpty(source) ? uid : source + "/" + uid;
 
     object? Extract(Document doc, Element e, Category category, BuiltInCategory bic, string source,
-                    Transform world, Dictionary<WorksetId, string> worksets)
+                    Transform world, Dictionary<WorksetId, string> worksets, bool reuse)
     {
-        log.Stage = "read geometry";
-        using GeometryElement? geometry = e.get_Geometry(options);
-        if (geometry is null) return null;
-        log.Stage = "tessellate geometry";
-        var mesh = new MeshBuilder();
-        mesh.Append(geometry, world, controls);
-        if (mesh.Indices.Count == 0)
-        {
-            if (mesh.HadFaces) throw new InvalidDataException("No usable triangles.");
-            return null;
-        }
-        if (mesh.FellBack) faceFallback++;
-        if (mesh.MaterialError is { } materialError)
-        {
-            log.Stage = "material ID";
-            optionalErrors++;
-            log.Issue("OPTIONAL", materialError);
-        }
         log.Stage = "unique ID";
         var uid = RequireUid(e);
+        var key = Key(source, uid);
+        var stamp = cache is null ? null : CaptureCache.Describe(doc, e, bic, source.Length > 0);
+        var old = reuse && stamp != null ? cache!.Find(key, stamp) : null;
+        MeshBuilder? mesh = null;
+        ElementId? material;
+        if (old is null)
+        {
+            log.Stage = "read geometry";
+            using GeometryElement? geometry = e.get_Geometry(options);
+            if (geometry is null) return null;
+            log.Stage = "tessellate geometry";
+            mesh = new MeshBuilder();
+            mesh.Append(geometry, world, controls);
+            if (mesh.Indices.Count == 0)
+            {
+                if (mesh.HadFaces) throw new InvalidDataException("No usable triangles.");
+                return null;
+            }
+            material = mesh.Material;
+            if (mesh.MaterialError is { } materialError)
+            {
+                log.Stage = "material ID";
+                optionalErrors++;
+                log.Issue("OPTIONAL", materialError);
+            }
+        }
+        else material = old.Material is long m ? new ElementId(m) : null;
+        bool fallback = mesh?.FellBack ?? old!.Fallback;
+        if (fallback) faceFallback++;
+        // Re-read current instance, type, level, workset and colour on every pass.
         var typeElement = Optional("type", () => Resolve(doc, e.GetTypeId()) as ElementType);
         var categoryName = Optional("category name", () => category.Name) ?? bic.ToString();
         var properties = new Dictionary<string, object> { ["Category"] = categoryName };
@@ -248,29 +268,35 @@ internal sealed class Capture : IDisposable
         string? name = Optional("element name", () => e.Name);
         var row = new Dictionary<string, object>
         {
-            ["key"] = Key(source, uid),
+            ["key"] = key,
             ["uid"] = uid,
             ["name"] = string.IsNullOrWhiteSpace(name) ? categoryName : name,
             ["ifcClass"] = IfcClass(bic),
             ["level"] = level,
             ["type"] = typeName,
             ["source"] = source,
-            ["properties"] = properties,
-            ["vertices"] = mesh.Vertices,
-            ["indices"] = mesh.Indices
+            ["properties"] = properties
         };
+        if (mesh != null)
+        {
+            row["vertices"] = mesh.Vertices;
+            row["indices"] = mesh.Indices;
+        }
+        else row["reuse"] = true;
         if (e is FamilyInstance family &&
             Optional("host", () => family.Host is Wall host ? RequireUid(host) : null) is string hostUid)
             row["hostKey"] = Key(source, hostUid);
-        if (mesh.Material is not null)
+        if (material is not null)
         {
             var color = Optional("material color", () =>
             {
-                var c = (Resolve(doc, mesh.Material) as Material)?.Color;
+                var c = (Resolve(doc, material) as Material)?.Color;
                 return c is { IsValid: true } ? $"#{c.Red:x2}{c.Green:x2}{c.Blue:x2}" : null;
             });
             if (color is not null) row["color"] = color;
         }
+        if (stamp != null) cache!.Remember(key, stamp, material?.Value, fallback);
+        if (mesh is null) Reused++;
         log.Stage = "finish geometry";
         return row;
     }

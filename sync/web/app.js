@@ -342,6 +342,11 @@ function metric(glyph, label, value, compact=false){
 }
 function select(r){
   const changed = selectedId !== r.id;
+  // Unchanged compares complete rows, including placement and properties.
+  // A deletion can leave every surviving row unchanged.
+  const reuse = preview && r.binaryPreview && r.previousId === selectedId &&
+    r.modelId === current()?.modelId && r.count > 0 && r.unchanged === r.count &&
+    r.removed === 0 && document.querySelector('#viewer canvas');
   selectedId = r.id;
   $('empty').hidden = true;
   $('selected').hidden = false;
@@ -387,7 +392,7 @@ function select(r){
   $('changes').innerHTML = [['added','Nuovi'],['modified','Modificati'],['removed','Esclusi'],['unchanged','Invariati']]
     .map(([k,label]) => `<span class="if-change is-${k}"><i></i><strong>${num(r[k])}</strong>${label}</span>`).join('');
   updateDownload();
-  if (changed) showPreview(r);
+  if (changed && !reuse) showPreview(r);
 }
 function modal(title, html){
   $('dialog-title').textContent = title;
@@ -433,6 +438,8 @@ function details(){
      ${rows([['Inizio',dateTime(r.startedAt)],[r.ifcStatus ? 'Anteprima disponibile' : 'Completamento',dateTime(r.createdAt)],
        ['Stato IFC',ifcLabels[ifcState(r)]],
        ...(r.mode ? [['Preparazione del modello',mode[r.mode] || r.mode]] : []),
+       ...(r.captureReused != null ? [['Geometrie riutilizzate in Revit',num(r.captureReused)],
+         ['Geometrie estratte in Revit',num(r.count-r.captureReused)]] : []),
        ...(r.geometryWritten != null ? [['Mesh scritte in IFC',num(r.geometryWritten)]] : []),
        ...(r.cachedRows != null ? [['Righe Revit riutilizzate',num(r.cachedRows)]] : []),
        ...(r.revitVersion ? [['Revit',r.revitVersion]] : []),

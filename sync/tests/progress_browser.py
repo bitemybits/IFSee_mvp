@@ -139,7 +139,7 @@ with sync_playwright() as p:
     expect(download).to_be_disabled()
     expect(page.locator("#if-build-error")).to_be_hidden()
     assert retries == [("POST", "1")], retries
-    record.update(ifcStatus="ready", ifcBuildSeconds=6.5, geometryWritten=0,
+    record.update(ifcStatus="ready", ifcBuildSeconds=6.5, geometryWritten=0, captureReused=record["count"]-1,
                   geometryChanged=0, dataChanged=1, placementChanged=0,
                   ifcStages=[dict(stage="build", phase="Scrittura IFC", seconds=5.75)])
     page.locator("#if-refresh").click()
@@ -153,16 +153,36 @@ with sync_playwright() as p:
     expect(page.locator("#if-dialog")).to_contain_text("Lettura <test>")
     expect(page.locator("#if-dialog")).to_contain_text("1,25 s")
     expect(page.locator("#if-dialog")).to_contain_text("5,75 s")
+    expect(page.get_by_text("Geometrie riutilizzate in Revit").locator("..").locator("dd")).to_have_text(str(len(elements)-1))
+    expect(page.get_by_text("Geometrie estratte in Revit").locator("..").locator("dd")).to_have_text("1")
     expect(page.locator("#if-dialog")).to_contain_text("Mesh scritte in IFC")
     expect(page.locator("#if-dialog")).to_contain_text("Elementi modificati per tipo di intervento")
     if args.shots:
         page.screenshot(path=args.shots / "details-dark.png")
+    page.keyboard.press("Escape")
+    # Only carry an intact preview across a byte-identical, complete successor.
+    same = dict(record, id="b"*32, version=2, previousId=record["id"],
+                unchanged=record["count"], added=0, modified=0, removed=0)
+    state["exports"].insert(0, same)
+    page.locator("#if-refresh").click()
+    expect(page.locator("#if-meta .if-version")).to_have_text("V02")
+    assert page.evaluate("window.previewCanvas === document.querySelector('.ifv canvas')")
+    assert previews == ["binary"], previews
+    # A deletion leaves all surviving rows unchanged, but must reload geometry.
+    state["exports"].insert(0, dict(same, id="c"*32, version=3, previousId=same["id"],
+                                    count=len(elements)-1, unchanged=len(elements)-1, removed=1))
+    page.locator("#if-refresh").click()
+    expect(page.locator("#if-meta .if-version")).to_have_text("V03")
+    page.wait_for_selector(".ifv canvas")
+    assert page.evaluate("window.previewCanvas !== document.querySelector('.ifv canvas')")
+    assert previews == ["binary", "binary"], previews
     # Older revisions keep their JSON preview and can still be downloaded.
+    state["exports"] = [record]
     record.pop("ifcStatus")
     record.pop("binaryPreview")
     page.reload()
     page.wait_for_selector(".ifv canvas")
-    assert previews == ["binary", "json"], previews
+    assert previews == ["binary", "binary", "json"], previews
     expect(download).to_be_enabled()
     expect(theme).to_have_attribute("aria-pressed", "true")
     theme.click()

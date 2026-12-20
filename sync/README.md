@@ -1,10 +1,10 @@
-# IFSee Sync 0.5.0-preview.1 · anteprima locale
+# IFSee Sync 0.6.0-preview.1 · acquisizione incrementale
 
 Crea una cronologia locale da Revit 2025 o 2026 su Windows x64. Appena il servizio salva una versione nel catalogo, puoi esplorare il modello e avviare **Screener**. IFSee prepara l’IFC4 in background e riutilizza la geometria invariata quando possibile.
 
-Il comando Revit resta Capture Fix2 (0.4.0.2). **IFSee Sync** funziona in parallelo a **Export & Verify** e lascia invariati i suoi database e la configurazione IDS.
+Il comando Revit 0.6.0.1 riutilizza le geometrie idonee nella stessa sessione. **IFSee Sync** funziona in parallelo a **Export & Verify** e lascia invariati i suoi database e la configurazione IDS.
 
-[Demo HTML senza installazione](../demo/IFSee-Demo.html) · [Diagnostica Fix2](FIX2.md) · [Prove](TEST.md)
+[Demo HTML senza installazione](../demo/IFSee-Demo.html) · [Acquisizione incrementale](bridge/README.md#acquisizione-incrementale) · [Prove](TEST.md)
 
 ## Installazione dai sorgenti GitHub
 
@@ -26,14 +26,14 @@ Se Revit si trova in un percorso personalizzato, aggiungi ad esempio `"-p:RevitD
 
 ## Aggiornamento di un'installazione esistente
 
-Per passare da **0.4.0-preview.1** o **0.4.1-preview.1** alla nuova versione usa `IFSee-Sync-0.5.0-preview.1-Windows-Update.zip`. Per generarlo dai sorgenti esegui `python packaging/build_update.py` da `sync` con Python 3.12. Lo ZIP si trova in `artifacts`. Aggiorna offline il servizio e la dashboard usando il runtime privato già installato. Preserva il comando Revit, il profilo, la coda e lo storico.
+Usa `IFSee-Sync-0.6.0-preview.1-Windows-Update.zip` per passare dalle anteprime 0.4.0, 0.4.1 o 0.5.0 (preview.1). Aggiorna il servizio e i comandi IFSee Sync già registrati per l’utente. Conserva il runtime, il profilo e la cronologia.
 
-1. Attendi che l’ultima acquisizione appaia in Cronologia e che tutti i download IFC siano terminati. Evita nuove acquisizioni durante l’aggiornamento.
-2. Premi **Ctrl+C** nelle console di Sync e della demo. Attendi la chiusura dei servizi. Chiudere la pagina del browser lascia il servizio in esecuzione.
-3. Estrai tutto lo ZIP fuori dalla cartella di installazione e avvia **Update.cmd**. Lo script controlla processi e coda e conserva una copia dell’applicazione precedente.
-4. Avvia `%LOCALAPPDATA%\IFSee\Sync\start.cmd`. Ricarica la dashboard e verifica la dicitura **Sync 0.5.0** in Cronologia.
+1. Attendi la fine di acquisizioni, conversioni e download sia in Sync sia nella demo. Riprova eventuali conversioni fallite.
+2. Chiudi Revit. Premi **Ctrl+C** nelle console di Sync e della demo e attendi la chiusura.
+3. Estrai tutto lo ZIP fuori dalla cartella di installazione e avvia **Update.cmd** con l’account abituale. Controlla gli anni Revit aggiornati. Se non trova registrazioni, aggiorna solo il servizio.
+4. Avvia `%LOCALAPPDATA%\IFSee\Sync\start.cmd` e riapri Revit. Esegui una prima acquisizione completa. Quando la versione appare in Cronologia, ripeti il comando nello stesso documento e controlla **Dettagli**.
 
-Prima di tornare alla versione precedente controlla **tutte le versioni** in Sync e nella demo. Attendi la fine delle conversioni e usa **Riprova IFC** per quelle in errore. Poi ripeti i passi 1 e 2, avvia **Rollback.cmd** e riavvia Sync. Il ripristino riguarda solo l’applicazione e si blocca se restano conversioni incomplete. In tal caso riavvia il servizio 0.5 corrispondente. Lascia al servizio la rimozione dei file `ifc-pending`. Vedi le [istruzioni](packaging/update/README.txt).
+Per ripristinare l’applicazione e le DLL precedenti, ripeti i passi 1 e 2 e avvia **Rollback.cmd**. Mantieni la cartella di backup `before-0.6.0-preview.1`. I dati restano sul disco. Vedi le [istruzioni di ripristino](packaging/update/README.txt).
 
 Alla prima sincronizzazione da una versione 0.4 il nuovo schema delle proprietà può richiedere una ricostruzione completa e far risultare modificati elementi invariati in Revit. Dalla seconda acquisizione IFSee può riutilizzare anche le righe identiche della stessa sorgente.
 
@@ -63,7 +63,8 @@ Il **cerchio** stima l’avanzamento complessivo della conversione IFC in base a
 ## Cosa misurano i contatori
 
 - **Pubblicazione STEP** in **Dettagli** misura la prima generazione del file IFC4, la rilettura, la verifica e il calcolo dell’impronta. I download successivi riutilizzano il file se l’impronta coincide. Un file danneggiato viene rigenerato.
-- **Revit → DB** nelle versioni 0.4 includeva anche la preparazione del modello IFC. Per confrontare le durate considera entrambe le fasi della 0.5.
+- **Revit → DB** nelle versioni 0.4 includeva anche la preparazione del modello IFC. Per confrontare le durate considera entrambe le fasi dalla 0.5 in poi.
+- **Geometrie riutilizzate in Revit** e **Geometrie estratte in Revit** contano le occorrenze con mesh e si riferiscono alla lettura in Revit. Una modifica a un parametro può richiedere una nuova triangolazione in Revit anche se il convertitore IFC conferma che la forma è uguale.
 - **Nuovi, modificati, esclusi, invariati** confrontano l’inventario disponibile con quello precedente dello stesso modello. Un elemento escluso potrebbe appartenere a un link scaricato o a un workset chiuso. Ogni acquisizione riuscita rimane consultabile anche se non cambia nulla.
 - In **Dettagli** uno stesso elemento può comparire in più righe tra **Geometria**, **Dati** e **Posizione**. **Mesh scritte in IFC** conta le geometrie distinte inviate al convertitore per la versione, anche quando più elementi condividono la stessa forma.
 
@@ -106,6 +107,7 @@ I dati risiedono in `%LOCALAPPDATA%\IFSee\Sync`. Il servizio è vincolato a 127.
 | data/models | Database nativi IfcOpenShell model.rdb e indici delle copie IFC verificate |
 | data/files | IFC pubblicati, rigenerabili dagli archivi della relativa versione |
 | data/staging | Copie di lavoro isolate della conversione IFC |
+| data/capture-base | Identificativo dell’ultima acquisizione confermata per modello. La geometria rimane nel catalogo |
 | data/ifc-pending | Segnale di conversioni in attesa, in corso o in errore. La demo usa demo/data/ifc-pending |
 | demo | Database indipendente del modello di prova |
 | ifsee.log | Registro operativo con rotazione |
@@ -116,7 +118,7 @@ Per un backup arresta servizio, demo e acquisizioni, poi copia l’intera cartel
 
 ## Architettura e limiti
 
-Il comando continua a leggere l’intero inventario disponibile in Revit e a produrre `elements.ndjson`. Il catalogo RocksDB può riutilizzare le righe identiche della precedente acquisizione dello stesso modello con una classificazione compatibile. Le verifiche del profilo si ripetono a ogni acquisizione. La prima sincronizzazione dopo l’aggiornamento può richiedere una nuova elaborazione completa.
+Il comando elenca tutto l’inventario disponibile e scrive le righe in `elements.ndjson`. Per le geometrie riutilizzate trasmette solo i dati correnti e un riferimento alla versione confermata. Vedi le [condizioni di riuso](bridge/README.md#acquisizione-incrementale). Il catalogo RocksDB può riutilizzare le righe identiche della precedente acquisizione dello stesso modello con una classificazione compatibile. Le verifiche del profilo si ripetono a ogni acquisizione. La prima sincronizzazione dopo l’aggiornamento può richiedere una nuova elaborazione completa.
 
 Per le nuove anteprime il servizio trasmette al browser ogni mesh distinta una volta per versione caricata, in formato binario con vertici locali a 64 bit e indici a 32 bit. Ogni occorrenza conserva posizione, identità e proprietà. Anche il convertitore riceve le mesh in binario. L’ottimizzazione conserva i triangoli originali. Forme ruotate possono risultare diverse e i modelli complessi continuano a richiedere memoria nel browser.
 
@@ -133,5 +135,16 @@ L'adattatore usa una funzione nativa SWIG interna della build IfcOpenShell 0.9.0
 Una futura distribuzione Docker o LXC può ospitare il servizio e i volumi su disco locale al container. Il comando Revit resta su Windows. Serviranno un canale di ingestione autenticato e un servizio dedicato per l'accesso sulla rete. Il pacchetto attuale non apre porte di rete esterne.
 
 ## Sviluppo
+
+Il validatore C++ in [native/mesh.cpp](native/mesh.cpp) controlla coordinate e indici prima della conversione IFC. Il processo separato usa il controllo Python quando la libreria nativa è assente. La DLL Windows x64 del pacchetto si compila con Zig 0.13.0. Dopo aver compilato i due comandi Revit, esegui dalla cartella `sync` i comandi seguenti per generare lo ZIP in `artifacts`.
+
+```powershell
+New-Item -ItemType Directory -Force artifacts
+zig c++ -target x86_64-windows-gnu -O3 -g0 -fno-exceptions -fno-rtti -c native/mesh.cpp -o artifacts/mesh.o
+zig lld-link /dll /noentry /nodefaultlib /machine:x64 /timestamp:0 /out:artifacts/ifsee_mesh.dll artifacts/mesh.o
+python packaging/build_update.py --bridge-dir bridge/release --mesh-dll artifacts/ifsee_mesh.dll
+```
+
+Per un’installazione dai sorgenti con il controllo nativo, copia la DLL in `ifsee` prima di eseguire `Install.cmd`.
 
 Con Python 3.12, nella cartella `sync`, esegui `python -m pip install -r requirements-test.txt` e poi `python -m unittest discover -s tests -v`. La verifica EXPRESS usa pytest solo nei test. Vedi [note di collaudo](TEST.md) per le prove di integrazione. I componenti di terze parti sono descritti negli [avvisi del runtime](packaging/NOTICE.md).

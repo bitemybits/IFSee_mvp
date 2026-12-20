@@ -31,7 +31,9 @@ internal static class Snapshot
             WriteJson(staging, "header.json", header);
             log.Stage = "initialize capture";
             int omitted;
-            using (var capture = new Capture(log))
+            bool complete;
+            var cache = new CaptureCache(doc, root, (string)header["modelId"], id, log);
+            using (var capture = new Capture(log, cache))
             {
                 log.Stage = "open element stream";
                 using (var output = new FileStream(Path.Combine(staging, "elements.ndjson"),
@@ -44,14 +46,24 @@ internal static class Snapshot
                         throw new InvalidDataException("No model triangles found. Check that the intended worksets and links are open.");
                     log.Stage = "flush element stream";
                     output.Flush(true);
+                    header["captureBytes"] = output.Length;
                 }
                 CaptureCommand.CheckCancelled();
                 omitted = capture.Skipped;
+                complete = omitted == 0 && capture.MetadataErrors == 0;
                 log.Stage = "summarize capture";
+                header["captureId"] = id;
+                header["captureCount"] = capture.Count;
+                header["captureReused"] = capture.Reused;
+                if (capture.Reused > 0)
+                {
+                    header["format"] = 2;
+                    header["captureBase"] = cache.BaseId!;
+                }
                 var warnings = capture.Warnings;
                 header["warnings"] = warnings;
                 header["links"] = capture.Links;
-                log.Write($"SUMMARY captured={capture.Count} links={capture.Links.Count} omitted={omitted} optionalErrors={capture.MetadataErrors} warnings={warnings.Count}");
+                log.Write($"SUMMARY captured={capture.Count} links={capture.Links.Count} omitted={omitted} optionalErrors={capture.MetadataErrors} warnings={warnings.Count} reused={capture.Reused} extracted={capture.Count - capture.Reused}");
                 log.Stage = "dispose capture";
             }
             timer.Stop();
@@ -73,6 +85,7 @@ internal static class Snapshot
             log.Stage = "queue snapshot";
             Directory.Move(staging, Path.Combine(inbox, id + ".ready"));
             published = true;
+            cache.Commit(complete);
             log.Write($"QUEUED captureSeconds={timer.Elapsed.TotalSeconds:F3}");
         }
         catch (Exception ex) when (ex is OperationCanceledException or RvtCancelled)

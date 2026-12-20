@@ -22,7 +22,7 @@ internal sealed class CaptureLog
         {
             var dir = Directory.CreateDirectory(Path.Combine(root, "diagnostics"));
             file = Path.Combine(dir.FullName, $"capture-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{id}.log");
-            Write("START IFSee Sync / capture Fix2 / " + typeof(CaptureLog).Assembly.GetName().Version);
+            Write("START IFSee Sync / capture 0.6 / " + typeof(CaptureLog).Assembly.GetName().Version);
         }
         catch (Exception) { /* optional */ }
     }

@@ -39,7 +39,7 @@ def string(s, maxlen=4096, required=False):
 
 
 def header(meta):
-    if meta.get("format") != 1 or type(meta.get("workshared")) is not bool:
+    if type(meta.get("format")) is not int or meta["format"] not in (1, 2) or type(meta.get("workshared")) is not bool:
         raise ValueError("Formato acquisizione sconosciuto")
     for field in ("modelId", "name", "startedAt"):
         string(meta[field], required=True)
@@ -62,7 +62,7 @@ def header(meta):
     return {l["key"] for l in meta["links"] if l["loaded"]}
 
 
-def normalize(raw, model, links, *, encoded=False):
+def normalize(raw, model, links, *, encoded=False, previous=None):
     row = {k: string(raw[k], required=k in ("uid", "key", "ifcClass"))
            for k in ("key", "uid", "source", "name", "type", "level", "ifcClass")}
     if row["source"] and row["source"] not in links:
@@ -85,6 +85,13 @@ def normalize(raw, model, links, *, encoded=False):
     row["properties"] = props
     if re.fullmatch("#[a-fA-F0-9]{6}", raw.get("color") or ""):
         row["color"] = raw["color"]
+    if "reuse" in raw:
+        if (raw["reuse"] is not True or previous is None or
+                any(k in raw for k in ("vertices", "indices", "origin", "shape")) or
+                any(row[k] != previous[k] for k in ("key", "uid", "source", "guid", "ifcClass"))):
+            raise ValueError("Riferimento geometrico non valido")
+        row.update(origin=previous["origin"], shape=previous["shape"])
+        return row, None
     verts = raw["vertices"]
     faces = raw["indices"]
     if (not isinstance(verts, list) or not isinstance(faces, list) or

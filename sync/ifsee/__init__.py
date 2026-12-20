@@ -1,2 +1,2 @@
 """IFSee Sync. Local preview for Revit."""
-__version__ = '0.5.0-preview.1'
+__version__ = '0.6.0-preview.1'

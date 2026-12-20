@@ -5,7 +5,7 @@ param([switch]$OpenFolder)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'IFSee\Sync'
-Write-Output 'IFSee Sync | Capture Fix2 | registration on disk'
+Write-Output 'IFSee Sync | Capture 0.6 | registration on disk'
 foreach ($year in '2025','2026') {
     $file = Join-Path $env:APPDATA "Autodesk\Revit\Addins\$year\IFSee.Sync.addin"
     $target = Join-Path $root "bridge\$year\IFSee.Sync.dll"

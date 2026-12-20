@@ -1,43 +1,38 @@
-IFSee Sync 0.5.0 preview 1    |    Windows x64 offline update
+IFSee Sync 0.6.0 preview 1    |    Windows x64 offline update
 ===========================================================
 
-Use this update with Sync 0.4.0-preview.1 or 0.4.1-preview.1, including
-Capture Fix2. It replaces the local service and web interface. The Revit
-add-in, runtime, settings, captures and revision history stay in place.
+Supports Sync 0.4.0-preview.1, 0.4.1-preview.1 and 0.5.0-preview.1,
+including Capture Fix2. Updates the local service, dashboard, C++ mesh
+library and existing per-user IFSee Sync add-ins for Revit 2025/2026.
+No new registrations are created. The Python runtime, settings, captures,
+revision history and Revit projects remain in place.
 
 Installation
 ------------
 
-1. Let current captures, syncs and IFC downloads finish. Confirm that
-   the current revision appears in Cronologia. Leave the inbox intact.
-2. In each IFSee Sync or Demo console, press Ctrl+C once and wait for
-   shutdown. Closing a browser tab leaves the service running. If the
-   console is minimized, restore it from the taskbar. Keep IFSee idle
-   until the update completes.
-3. Extract the entire ZIP into a separate folder, e.g. Downloads.
-   Run Update.cmd under the usual Windows account. The updater uses
-   the existing private Python runtime and needs no internet access.
-4. After the success message, press Win+R and open
-   %LOCALAPPDATA%\IFSee\Sync\start.cmd
-   Refresh the dashboard. On the next sync, open the preview or run
-   the Screener while the background worker prepares the IFC. Download
-   becomes available once the worker has verified that revision.
+1. Allow all captures, conversions and downloads to finish in Sync and
+   Demo. Retry failed conversions. Leave the inbox and data untouched.
+2. Close Revit. Press Ctrl+C in both IFSee consoles and wait for each
+   service to stop. Keep Revit, Sync and Demo closed during the update.
+3. Extract the entire ZIP outside the installation, e.g. in Downloads.
+   Run Update.cmd as the usual Windows user. Confirm the status lists
+   each Revit year where you use IFSee Sync.
+4. Press Win+R, open %LOCALAPPDATA%\IFSee\Sync\start.cmd and refresh
+   the dashboard. Reopen Revit and run IFSee Sync. Allow a complete
+   capture to establish the first reference for later synchronizations.
 
-If a pending capture blocks the update, start Sync and let it finish.
-If an interrupted capture remains, keep its files for diagnosis.
-If the updater reports a damaged file, extract a fresh copy of the ZIP.
+If an unfinished job blocks the update, restart the corresponding service
+and let it finish. Keep interrupted captures for diagnosis.
 
-Rollback
---------
+Rollback and recovery
+---------------------
 
-Before reverting, check every revision in Sync and Demo. Wait for IFC
-conversion to finish. Retry failed conversions in the dashboard. The
-previous service cannot complete pending conversions. Rollback stops
-if Sync or Demo still has an ifc-pending marker. Leave these markers
-in place and restart the corresponding 0.5 service to finish the work.
+Repeat steps 1 and 2, then run Rollback.cmd from this package. If a power
+loss interrupted installation, keep Revit and Sync closed and run
+Rollback.cmd before trying again.
 
-Repeat steps 1 and 2. Run Rollback.cmd from this package, then restart
-Sync. The updater keeps the original application folder at
-%LOCALAPPDATA%\IFSee\Sync\app-before-0.5.0-preview.1
-until rollback. This backup covers the application only. Restoring it
-leaves project data and subsequent revisions in place.
+The original app and add-in files are backed up together under
+%LOCALAPPDATA%\IFSee\Sync\before-0.6.0-preview.1
+Keep that folder and the Revit registrations intact for rollback. Rollback
+leaves model data and history in place and saves the outgoing installation
+in an after- folder. Restart Sync and Revit only after success.

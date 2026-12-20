@@ -90,12 +90,27 @@ def ingest_next(repo, inbox):
     try:
         meta = read_json(incoming/"meta.json")
         name = meta["name"]
-        repo.ingest(meta, CapturedRows(incoming), incoming.stem)
+        rows = CapturedRows(incoming)
+        if "captureBytes" in meta and rows.path.stat().st_size != meta["captureBytes"]:
+            raise ValueError("Dimensione del pacchetto Revit errata")
+        record = repo.ingest(meta, rows, incoming.stem)
     except Exception as exc:
         logging.exception("Acquisizione sospesa: %s", incoming.stem)
         repo.failure(name, str(exc)[:360])
         incoming.rename(incoming.with_suffix(".failed"))
     else:
+        # Only confirmed, durable catalogs can be referenced on the next capture.
+        # A missed receipt costs one full capture, never the committed revision.
+        if ("captureId" in meta and re.fullmatch("[a-f0-9]{64}", record["modelId"]) and
+                repo._read("last/"+record["modelId"]) == incoming.stem):
+            try:
+                directory = repo.root/"capture-base"
+                directory.mkdir(exist_ok=True)
+                tmp = directory/(record["modelId"]+".tmp")
+                tmp.write_text(incoming.stem, encoding="ascii")
+                tmp.replace(tmp.with_suffix(".txt"))
+            except OSError:
+                logging.warning("Conferma acquisizione non disponibile", exc_info=True)
         # The same UUID is idempotent if the process exits before cleanup.
         shutil.rmtree(incoming)
     return True

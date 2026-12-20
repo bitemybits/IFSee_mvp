@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -160,8 +161,8 @@ class Repository:
 
     def _rows(self, refs):
         for key, ref in refs.items():
-            item = self._read("item/"+ref)
-            if item is None or item["key"] != key:
+            item = json.loads(self._content("item/", ref))
+            if item["key"] != key:
                 raise ValueError("Indice danneggiato")
             yield item
 
@@ -169,7 +170,7 @@ class Repository:
         self.get(uid)
         refs = self._read("manifest/"+uid)
         for item in self._rows(refs):
-            yield public(item, self._read("geometry/"+item["shape"]))
+            yield public(item, json.loads(self._content("geometry/", item["shape"])))
 
     def _mesh(self, key):
         # Serialize cache misses for the same shape while unrelated shapes can load.
@@ -210,10 +211,10 @@ class Repository:
         for i, key in enumerate(changed):
             item = json.loads(self._content("item/", refs[key]))
             job.before(i, item)
-            previous = self._read("item/"+old[key])
+            previous = json.loads(self._content("item/", old[key]))
             new_schema = structure(item)
-            old_schema = structure(previous) if previous else None
-            if (previous is None or previous.get("key") != key or item["key"] != key
+            old_schema = structure(previous)
+            if (previous.get("key") != key or item["key"] != key
                     or old_schema[:3] != new_schema[:3]
                     or not old_schema[3].items() <= new_schema[3].items()):
                 job.report("preflight", "Ricostruzione necessaria", i+1, len(changed))
@@ -269,7 +270,7 @@ class Repository:
             candidate = self.get(previous)
             if candidate["modelId"] != record["modelId"] or candidate["version"] >= version:
                 raise ValueError("Cronologia del modello non valida")
-            if ready(candidate) and self._snapshot_exists(candidate["snapshot"]):
+            if ready(candidate) and self._snapshot_exists(candidate):
                 prev = candidate
                 break
             version = candidate["version"]
@@ -279,11 +280,20 @@ class Repository:
         repeats = {tuple(pair) for pair in info["repeats"]}
         snapshot, mode, written = self._sync_model(
             record, refs, old, prev, uid, info["levels"], job, repeats)
+        record["indexHash"] = ((prev or {}).get("indexHash") if mode == "reused" else None) or sha(
+            self.models/snapshot/"index.json")
         return snapshot, mode, written, prev["id"] if prev else None
 
-    def _snapshot_exists(self, uid):
-        return ((self.models/uid/"model.rdb"/"CURRENT").is_file() and
-                (self.models/uid/"index.json").is_file())
+    def _snapshot_exists(self, record):
+        folder = self.models/record["snapshot"]
+        try:
+            current = (folder/"model.rdb"/"CURRENT").read_text(encoding="ascii").strip()
+            index = folder/"index.json"
+            return bool(re.fullmatch(r"MANIFEST-[0-9]+", current) and
+                        (folder/"model.rdb"/current).stat().st_size and index.stat().st_size and
+                        ("indexHash" not in record or sha(index) == record["indexHash"]))
+        except (OSError, UnicodeError):
+            return False
 
     def _sync_model(self, meta, refs, old, prev, uid, levels, job, repeats):
         mode = "full"
@@ -335,7 +345,25 @@ class Repository:
                 if out.exists():
                     shutil.rmtree(out)
 
-    def _incoming(self, elements, model_id, links, old_lines, blobs, lines):
+    def _capture_base(self, meta, uid):
+        delta = meta["format"] == 2
+        if delta or any(k in meta for k in ("captureId", "captureBase", "captureCount", "captureBytes", "captureReused")):
+            if (meta.get("captureId") != uid or
+                    any(type(meta.get(k)) is not int or meta[k] < 0
+                        for k in ("captureCount", "captureBytes", "captureReused")) or
+                    delta != (meta["captureReused"] > 0) or delta != ("captureBase" in meta)):
+                raise ValueError("Metadati di acquisizione incoerenti")
+        if not delta:
+            return {}
+        base = meta["captureBase"]
+        if not isinstance(base, str) or not re.fullmatch("[0-9a-f]{32}", base):
+            raise ValueError("ID della versione di base non valido")
+        source = self._read("export/"+base)
+        if not source or source["modelId"] != meta["modelId"]:
+            raise ValueError("Base di acquisizione assente o incompatibile. Ripetere IFSee Sync.")
+        return self._read("manifest/"+base)
+
+    def _incoming(self, elements, model_id, links, old_lines, blobs, lines, base):
         # A line fingerprint is valid only for this model and capture/mapper
         # version. Never infer equality from a family/type name or a revision ID.
         spooled = hasattr(elements, "encoded_lines")
@@ -348,29 +376,45 @@ class Repository:
                     raise ValueError("Geometria senza collegamento caricato")
                 if ("geometry/"+item["shape"]).encode() in self.db:
                     lines[token] = ref
-                    yield item, ref, True
+                    yield item, ref, True, False
                     continue
             if spooled:
                 raw = json.loads(raw)
             cls, reason = map_class(raw)
-            item, shape = normalize(dict(raw, ifcClass=cls), model_id, links, encoded=True)
+            previous = None
+            if "reuse" in raw:
+                # Compact lines are only meaningful relative to their exact base.
+                # They must never enter the byte-identical full row cache.
+                token = None
+                if raw.get("key") not in base:
+                    raise ValueError("Elemento assente dalla versione di base")
+                previous = json.loads(self._content("item/", base[raw["key"]]))
+                if ("geometry/"+previous["shape"]).encode() not in self.db:
+                    raise ValueError("Geometria di base assente. Ripetere IFSee Sync.")
+            item, shape = normalize(dict(raw, ifcClass=cls), model_id, links,
+                                    encoded=True, previous=previous)
             item.update(mappingVersion=2, mappingReason=reason)
             data = encode(item)
             ref = hashlib.sha256(data).hexdigest()
-            blobs.add("geometry/"+item["shape"], shape)
+            if shape is not None:
+                blobs.add("geometry/"+item["shape"], shape)
             blobs.add("item/"+ref, data)
             if token:
                 lines[token] = ref
-            yield item, ref, False
+            yield item, ref, False, shape is None
 
     def ingest(self, meta, elements, uid=None):
         uid = uid or uuid.uuid4().hex
         if not isinstance(uid,str) or len(uid)!=32 or uuid.UUID(hex=uid).hex!=uid:
             raise ValueError("ID di acquisizione non valido")
         with self.writer:
-            if self._read("export/"+uid):
-                return self.get(uid)
             links = header(meta)
+            existing = self._read("export/"+uid)
+            if existing:
+                if existing["modelId"] != meta["modelId"] or meta.get("captureId", uid) != uid:
+                    raise ValueError("ID di acquisizione duplicato per un altro modello")
+                return existing
+            base = self._capture_base(meta, uid)
             job = Job(meta["name"], meta["captureSeconds"])
             job.report("count", "Conteggio elementi")
             with self.lock:
@@ -387,15 +431,18 @@ class Repository:
                 old_lines = self._read("lines-v2/"+latest, {}) if latest else {}
                 lines = {}
                 copies, audit = Counter(), MappingAudit()
-                cached = geometry = placement = metadata = 0
-                total = len(elements) if hasattr(elements, "__len__") else None
+                cached = inherited = geometry = placement = metadata = 0
+                total = meta.get("captureCount")
+                if total is None and hasattr(elements, "__len__"):
+                    total = len(elements)
                 job.report("catalog", "Geometrie e proprietà in RocksDB", total=total)
                 blobs = BlobBatch(self.db)
-                incoming = self._incoming(elements, model_id, links, old_lines, blobs, lines)
+                incoming = self._incoming(elements, model_id, links, old_lines, blobs, lines, base)
                 try:
-                    for i, (item, ref, reused) in enumerate(incoming):
+                    for i, (item, ref, reused, compact) in enumerate(incoming):
                         job.before(i, item)
                         cached += int(reused)
+                        inherited += int(compact)
                         key = item["key"]
                         occurrence = (item["source"], item["uid"])
                         if key in refs or occurrence in identities:
@@ -407,7 +454,7 @@ class Repository:
                         refs[key] = ref
                         copies[item["shape"],item.get("color")] += 1
                         if key in before and before[key] != ref:
-                            prior = self._read("item/"+before[key])
+                            prior = json.loads(self._content("item/", before[key]))
                             geometry += int(prior["shape"] != item["shape"])
                             placement += int(prior["origin"] != item["origin"])
                             excluded = {"shape","origin","mappingVersion","mappingReason"}
@@ -416,6 +463,8 @@ class Repository:
                                             or encode(prior["properties"]) != encode(item["properties"]))
                 finally:
                     incoming.close()
+                if (total is not None and len(refs) != total) or inherited != meta.get("captureReused", 0):
+                    raise ValueError("Inventario di acquisizione incompleto o conteggio errato")
                 blobs.flush()
                 job.finish_pass(len(refs))
                 if not refs:
@@ -438,7 +487,7 @@ class Repository:
                     warnings.append("Nessuna regola applicabile agli elementi acquisiti.")
                 summary = {k:meta[k] for k in ("modelId","name","workshared","revision","startedAt",
                                                 "links","captureSeconds","identityKind","revitVersion",
-                                                "modified","detached") if k in meta}
+                                                "modified","detached","captureReused","captureBytes","captureBase") if k in meta}
                 summary.update(unsaved=bool(meta.get("modified")), id=uid, version=version, count=len(refs), snapshot=snapshot, mode=mode,
                                createdAt=timestamp(), warnings=warnings, added=added, removed=removed,
                                unchanged=unchanged, modified=len(refs)-added-unchanged, demo=bool(meta.get("demo")),

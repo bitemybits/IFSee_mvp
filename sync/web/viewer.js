@@ -308,7 +308,8 @@ function graphics(gl,scene) {
     gl.vertexAttribDivisor(1,1);
     gl.bindBuffer(gl.ARRAY_BUFFER,null);
   }
-  // Free CPU copies after uploading mesh buffers.
+  // bufferData reports allocation failures through the GL error flag.
+  if(gl.getError()!==gl.NO_ERROR) throw Error("Caricamento della geometria nella memoria video non riuscito");
   scene.vertices=scene.indices=scene.placements=null;
   const textures=Array.from({length:5},()=>own(gl.createTexture(),gl.deleteTexture));
   function setTexture(n,w,h,depth=false,data=null){
@@ -478,7 +479,12 @@ export function createViewer(container,data) {
   catch(e){ fail(e.message); return api; }
   if(gl) {
     try{gfx=graphics(gl,scene)}
-    catch(e){console.warn(e); fail('Errore grafico. Prova un browser con WebGL 2 attivo.');return api}
+    catch(e){
+      console.warn(e);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      fail('Errore grafico. Verifica WebGL 2 e la memoria video disponibile.');
+      return api;
+    }
     on(canvas,'webglcontextlost',()=>{if(!failed)fail('La scheda grafica non risponde. Riapri il modello per ricaricare la vista.')});
   } else {
     gfx=software(canvas,scene);

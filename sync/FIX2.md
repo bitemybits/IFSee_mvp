@@ -1,5 +1,7 @@
 # IFSee Sync · Capture Fix2
 
+> Historical instructions for the original 0.4.0 package only. For the current bridge use the [Sync installation guide](README.md) and [incremental capture instructions](bridge/README.md#acquisizione-incrementale).
+
 This update is for an existing IFSee Sync 0.4.0-preview.1 installation on Windows x64 with Revit 2025 or 2026. It replaces the per-user Revit bridge and its manifest. The local service stays on 0.4.0-preview.1. Your database, queue, settings and separate IFSee ribbon commands stay in place.
 
 If you cloned the repository, [build the DLL for each installed Revit version](README.md#installazione-dai-sorgenti-github) before running the scripts below. Work from the `sync` directory. The zip instructions apply to the prebuilt repair package.

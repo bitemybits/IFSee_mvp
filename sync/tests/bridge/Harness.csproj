@@ -6,6 +6,7 @@
 </PropertyGroup>
 <ItemGroup>
   <Compile Include="../../bridge/Capture.cs" />
+  <Compile Include="../../bridge/CaptureCache.cs" />
   <Compile Include="../../bridge/CaptureLog.cs" />
   <Compile Include="../../bridge/Snapshot.cs" />
   <Compile Include="../../bridge/MeshBuilder.cs" />

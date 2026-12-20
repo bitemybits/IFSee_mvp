@@ -18,3 +18,6 @@ diagnostics/
 *.rfa
 
 /artifacts/
+
+/ifsee/ifsee_mesh.dll
+/ifsee/ifsee_mesh.so

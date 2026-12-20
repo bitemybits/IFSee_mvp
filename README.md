@@ -1,14 +1,16 @@
 # IFSee
 
-## IFSee Sync 0.5.0-preview.1 · Preview first, IFC in the background
+## IFSee Sync 0.6.0-preview.1 · Incremental Revit capture
 
-[Download the offline demo](https://raw.githubusercontent.com/bitemybits/IFSee_mvp/main/demo/IFSee-Demo.html) · [View the demo file](demo/IFSee-Demo.html) · [Sync source and setup](sync/README.md) · [Capture diagnostics](sync/FIX2.md)
+[Offline demo](demo/IFSee-Demo.html) · [Setup and upgrade](sync/README.md) · [Revit bridge](sync/bridge/README.md) · [Test guide](sync/TEST.md)
 
-Open a revision and run **Screener** as soon as Sync saves the Revit capture to its local catalog. IFC4 conversion continues in the background. The dashboard offers light and dark themes and shows the current operation and remaining elements per stage. The circle estimates overall conversion progress. Open **Dettagli** to review category mappings, parameter coverage, changes and timings.
+The first sync captures the open project and its loaded links. Wait for the revision to appear in the dashboard, then run IFSee Sync again in the same Revit session. The command reads the current inventory and parameters each time. For eligible unchanged elements it skips the Revit geometry call, tessellation and transfer of vertices. **Dettagli** shows how many meshes were reused and extracted.
 
-Sync streams each distinct mesh once per preview in binary form. A compatible property edit can update the IFC without rewriting geometry. An identical revision can reuse a verified IFC model. Revit still reads the available model on every capture, and structural changes can require a full rebuild. Earlier revisions remain available.
+The bridge tracks edits, undo and redo between saves. It checks element and type versions, linked placements and host dependencies. A missing acknowledgment, reopening the project or an uncertain change can trigger fresh extraction. The service checks each geometry reference against the exact committed capture. For the validation procedure, see [testing an unchanged capture](sync/bridge/README.md#acquisizione-incrementale).
 
-The [offline Windows update](sync/README.md#aggiornamento-di-uninstallazione-esistente) supports 0.4.0-preview.1 and 0.4.1-preview.1. It keeps the Revit add-in, runtime and history. Live testing on Revit 2025 and 2026 is still needed.
+Open the preview and **Screener** during background IFC4 conversion. Compatible data changes can be applied without writing new meshes. Changes in membership or incompatible properties can still require rebuilding the IFC. The dashboard shows conversion progress, category mappings, parameter coverage and light and dark themes.
+
+The offline Windows update supports 0.4.0-preview.1, 0.4.1-preview.1 and 0.5.0-preview.1. It updates the local service and existing per-user Sync add-ins for Revit 2025 and 2026. The new C++ validator runs in the IFC worker. Live testing with a real RVT on Windows is still needed.
 
 Save the demo HTML file and open it locally in a modern browser. The Italian dashboard includes three synthetic revisions of Padiglione Léman. Try a section cut, locate missing properties with **Screener**, or download a revision as IFC4 and its issues as CSV. The standalone demo uses recorded data. Run the [local service](sync/) to see live progress.
 

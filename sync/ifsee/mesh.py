@@ -10,6 +10,7 @@ All integers in the wire formats are little-endian uint32.
 from __future__ import annotations
 
 from array import array
+from functools import cache
 import math
 from struct import Struct
 import sys
@@ -49,7 +50,7 @@ def pack(shape):
 
 
 def _parts(data):
-    if not isinstance(data, (bytes, bytearray, memoryview)) or len(data) < _HEADER.size:
+    if not isinstance(data, (bytes, bytearray, memoryview)) or not _HEADER.size <= len(data) <= 0xffffffff:
         raise ValueError("Mesh binaria assente o incompleta")
     magic, points, faces, checksum = _HEADER.unpack_from(data)
     body = memoryview(data)[_HEADER.size:]
@@ -68,11 +69,33 @@ def _numbers(raw, code):
     return values.tolist()
 
 
+@cache
+def _validator():
+    """Load the optional companion only in processes that unpack IFC geometry."""
+    if sys.byteorder != "little":
+        return None
+    try:
+        import ctypes as c
+        from pathlib import Path
+        name = "ifsee_mesh.dll" if sys.platform == "win32" else "ifsee_mesh.so"
+        check = c.CDLL(str(Path(__file__).resolve().with_name(name))).ifsee_validate_ifm1
+        check.argtypes = (c.c_char_p, c.c_size_t, c.c_size_t)
+        check.restype = c.c_int
+        return check
+    except (ImportError, OSError, AttributeError):
+        return None
+
+
 def unpack(data):
     """Restore the canonical arrays used by the IFC writer and verification."""
     xyz, faces = _parts(data)
+    # ctypes releases the GIL. Only immutable bytes are safe to pass directly.
+    check = _validator() if type(data) is bytes else None
+    if check is not None and check(data, len(data), len(xyz)//24) != 1:
+        raise ValueError("Coordinate o indici mesh non validi")
     vertices, indices = _numbers(xyz, "d"), _numbers(faces, "I")
-    _values(vertices, indices)
+    if check is None:
+        _values(vertices, indices)
     return {"vertices":vertices, "indices":indices}
 
 
