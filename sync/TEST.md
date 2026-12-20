@@ -1,4 +1,4 @@
-# Collaudo di IFSee Sync 0.4.1-preview.1
+# Collaudo di IFSee Sync 0.5.0-preview.1
 
 Prove eseguite con dati sintetici su Linux x64. Il server e il database usati sono reali. Le DLL per Revit richiedono ancora un collaudo sul posto con Windows e un modello RVT.
 
@@ -14,7 +14,7 @@ Prove eseguite con dati sintetici su Linux x64. Il server e il database usati so
 | Browser Chromium | Tre revisioni, download dei tre IFC e CSV, focus di un'anomalia, sezione invertita, cronologia mobile. Verificati sia il server sia la pagina dimostrativa senza rete |
 | Installazione | Verifica PowerShell simulata su Linux, aggiornamento con cartelle utente esistenti, impronte non valide respinte. La verifica nativa viene ripetuta sul computer Windows durante l'installazione |
 
-La suite del servizio contiene 13 test, inclusi i sette test di integrazione precedenti. Altri sette test riguardano il pacchetto di aggiornamento. Le tre consegne di esempio sono state riaperte con IfcOpenShell, controllate con le regole EXPRESS di IFC4 e rigenerate geometricamente per ogni elemento. Il test aggiuntivo per le 23 classi usate nel comando esegue la verifica di schema di base e di lettura.
+Le tre consegne di esempio sono state riaperte con IfcOpenShell, controllate con le regole EXPRESS di IFC4 e rigenerate geometricamente per ogni elemento. Il test aggiuntivo per le 23 classi usate nel comando esegue la verifica di schema di base e di lettura.
 
 | Modello dimostrativo | Elementi | Verifiche soddisfatte | Campi mancanti | Elementi da completare |
 | --- | ---: | ---: | ---: | ---: |
@@ -23,6 +23,15 @@ La suite del servizio contiene 13 test, inclusi i sette test di integrazione pre
 | V03 | 199 | 821 / 827 | 6 | 5 |
 
 Il controllo delle proprietà verifica la presenza delle informazioni in base al profilo. La verifica di schema non costituisce certificazione IFC o garanzia di equivalenza all'export nativo Autodesk. I tempi della demo non costituiscono un benchmark di Revit.
+
+## Controlli della versione 0.5
+
+- Con il processo di conversione in pausa, il test legge anteprima binaria e controlli, rifiuta il download e accetta una seconda acquisizione. Verifica il recupero dopo il riavvio, il nuovo tentativo dopo un errore e il blocco del ripristino quando la coda è incompleta.
+- Confronta righe identiche e riordinate, un parametro modificato, un elemento traslato e una geometria modificata. Verifica anche l’esclusione dei link scaricati. In una modifica di soli dati compatibile il convertitore riceve zero mesh.
+- Verifica le classi di destinazione, i tipi e i gruppi di proprietà rispetto ai modelli IFC4 forniti da IfcOpenShell. Riapre i file STEP e controlla valori e classi, incluse istanze che condividono la stessa forma e una singola istanza modificata.
+- Nel browser controlla la stima complessiva, la barra per fase, il riepilogo delle categorie, i parametri, i due temi e la compatibilità delle anteprime precedenti. Prova la lettura del flusso binario frammentato e la selezione con rendering WebGL e software.
+
+Le prove di aggiornamento simulano il controllo dei processi Windows. In Revit verificare manualmente le categorie generiche e confrontare con i dati sorgente almeno una porta, un muro portante, una trave o un controvento e un elemento MEP, se presenti.
 
 ## Controlli della versione 0.4.1
 
@@ -43,7 +52,7 @@ python -m playwright install chromium
 python -m ifsee --demo
 ```
 
-In un secondo terminale con lo stesso ambiente, lanciare `python tests/browser.py` e `python tests/progress_browser.py`. Per la pagina autonoma impostare la radice del progetto in PYTHONPATH, eseguire `python packaging/standalone.py IFSee-Demo.html` e poi `python tests/browser.py --html IFSee-Demo.html`.
+In un secondo terminale con lo stesso ambiente e la cartella `sync` in PYTHONPATH, lanciare `python tests/browser.py`, `python tests/progress_browser.py` e `python tests/test_mesh.py --chromium /percorso/chromium`. Per la pagina autonoma impostare la radice del progetto in PYTHONPATH, eseguire `python packaging/standalone.py IFSee-Demo.html` e poi `python tests/browser.py --html IFSee-Demo.html`.
 
 Il progetto di simulazione in tests/bridge usa .NET 8 e oggetti di prova locali. Dalla sua cartella eseguire `dotnet run --project Harness.csproj`. I due file che produce sono un esempio del contratto. Una copia è inclusa in tests/fixtures. Non includono documenti del cliente.
 

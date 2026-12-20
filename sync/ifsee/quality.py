@@ -77,3 +77,35 @@ def csv_report(report):
             row = [issue[k] for k in ("name", "ifcClass", "level", "source", "uid", "guid")]
             writer.writerow([safe(v) for v in row + [rules[field]["field"], rules[field]["label"]]])
     return out.getvalue().encode("utf-8-sig")
+
+
+class MappingAudit:
+    """Show the actual mapping + field coverage, independent of the custom QA profile."""
+
+    def __init__(self):
+        from collections import Counter
+        self.categories = Counter()
+        self.coverage = Counter()
+        self.targets = {}
+        self.review = 0
+
+    def inspect(self, item):
+        from .fields import props
+        category = str(item["properties"].get("Category") or "—")
+        cls, reason = item["ifcClass"], item["mappingReason"]
+        self.categories[category, cls, reason] += 1
+        self.review += int(reason in ("proxy","conflict","broad"))
+        for group, values in props(item):
+            for key, value in values.items():
+                self.targets.setdefault(key, set()).add(group)
+                if value is not None and (not isinstance(value, str) or value.strip()):
+                    self.coverage[key] += 1
+
+    def report(self):
+        fields = ("Category", "Family", "Type", "Level", "Workset", "Mark", "Reference",
+                  "FireRating", "LoadBearing", "IsExternal", "UniqueId")
+        return dict(review=self.review,
+                    categories=[dict(category=c, ifcClass=k, reason=r, count=n)
+                                for (c,k,r),n in sorted(self.categories.items())],
+                    fields=[dict(name=k, count=self.coverage[k], groups=sorted(self.targets.get(k, ())))
+                            for k in fields])

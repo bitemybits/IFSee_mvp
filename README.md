@@ -1,14 +1,16 @@
 # IFSee
 
-## IFSee Sync 0.4.1 preview · Live progress
+## IFSee Sync 0.5.0-preview.1 · Preview first, IFC in the background
 
 [Download the offline demo](https://raw.githubusercontent.com/bitemybits/IFSee_mvp/main/demo/IFSee-Demo.html) · [View the demo file](demo/IFSee-Demo.html) · [Sync source and setup](sync/README.md) · [Capture diagnostics](sync/FIX2.md)
 
-The local dashboard shows the current operation, sampled element, processed and remaining counts per stage, and total and stage times. **Dettagli** shows how long each stage took. The [offline update for existing Sync installations](sync/README.md#aggiornamento-di-uninstallazione-esistente) keeps the Capture Fix2 add-in and the existing database.
+Open a revision and run **Screener** as soon as Sync saves the Revit capture to its local catalog. IFC4 conversion continues in the background. The dashboard offers light and dark themes and shows the current operation and remaining elements per stage. The circle estimates overall conversion progress. Open **Dettagli** to review category mappings, parameter coverage, changes and timings.
 
-Save the HTML file and open it locally in a modern browser. The Italian dashboard includes three synthetic revisions of Padiglione Léman. Try a section cut, locate missing properties with **Screener**, or download a revision as IFC4 and its issues as CSV. The recorded times cover the demo data only.
+Sync streams each distinct mesh once per preview in binary form. A compatible property edit can update the IFC without rewriting geometry. An identical revision can reuse a verified IFC model. Revit still reads the available model on every capture, and structural changes can require a full rebuild. Earlier revisions remain available.
 
-The separate [Sync preview](sync/) captures Revit geometry and properties, stores version history in RocksDB and generates IFC4 on demand with IfcOpenShell. It reads the available model on every capture and reuses unchanged content in storage. Revit 2025 and 2026 still need live workstation testing.
+The [offline Windows update](sync/README.md#aggiornamento-di-uninstallazione-esistente) supports 0.4.0-preview.1 and 0.4.1-preview.1. It keeps the Revit add-in, runtime and history. Live testing on Revit 2025 and 2026 is still needed.
+
+Save the demo HTML file and open it locally in a modern browser. The Italian dashboard includes three synthetic revisions of Padiglione Léman. Try a section cut, locate missing properties with **Screener**, or download a revision as IFC4 and its issues as CSV. The standalone demo uses recorded data. Run the [local service](sync/) to see live progress.
 
 ## Original Revit exporter and SQLite checker
 

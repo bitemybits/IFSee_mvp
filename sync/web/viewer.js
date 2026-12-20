@@ -1,4 +1,4 @@
-// IFSee · Orthographic Revit preview. Metres, Z up, already in host coordinates.
+// IFSee · Orthographic Revit preview. Metres, Z up, with optional local mesh placements.
 // Each model shares a pair of indexed buffers. Orbiting never reparses geometry.
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const add = (a,b,k=1) => a.map((v,i) => v + b[i]*k);
@@ -20,59 +20,161 @@ const palette = {
   IfcBeam:'#a1b1bf',IfcStair:'#d2d0c8',IfcRailing:'#617987',IfcFurniture:'#d9b286',
   IfcPipeSegment:'#519fa3',IfcDuctSegment:'#708999',IfcPlate:'#82b4ba',
 };
-function prepare(elements) {
-  const box=bounds(), objects=[], map=new Map();
-  let points=0, count=0;
+
+// The service validates stored mesh checksums before transmission. Consume the
+// framed body incrementally, so even a large model never needs a full JSON tree
+// or one contiguous arrayBuffer for the response.
+export function loadBinaryPreview(response) {
+  return readPreview(response);
+}
+
+async function readPreview(response) {
+  const error = () => Error('Anteprima binaria incompleta o non valida');
+  if (!response.ok || !response.body) throw error();
+  const reader=response.body.getReader(), text=new TextDecoder('utf-8',{fatal:true});
+  const little = new Uint8Array(new Uint16Array([1]).buffer)[0]===1;
+  let chunk=new Uint8Array(), at=0;
+  async function read(length) {
+    const out=new Uint8Array(length);
+    for(let filled=0; filled<length;){
+      if(at===chunk.length) {
+        const next=await reader.read();
+        if(next.done) throw error();
+        chunk=next.value; at=0;
+      }
+      const n=Math.min(length-filled,chunk.length-at);
+      out.set(chunk.subarray(at,at+n),filled);
+      at+=n; filled+=n;
+    }
+    return out;
+  }
+  async function numbers(Typed, n) {
+    const bytes=await read(Typed.BYTES_PER_ELEMENT*n);
+    if(!little) {
+      const size=Typed.BYTES_PER_ELEMENT;
+      for(let i=0;i<bytes.length;i+=size) bytes.subarray(i,i+size).reverse();
+    }
+    return new Typed(bytes.buffer);
+  }
+  const elements=[], meshes=new Map(), keys=new Set();
+  try {
+    if(text.decode(await read(4))!=='IFP1') throw error();
+    while(true) {
+      const head=new DataView((await read(8)).buffer);
+      const metaBytes=head.getUint32(0,true), meshBytes=head.getUint32(4,true);
+      if(!metaBytes){
+        if(meshBytes!==elements.length || at!==chunk.length || !(await reader.read()).done) throw error();
+        return {elements};
+      }
+      if(metaBytes>16*1024*1024) throw error();
+      const item=JSON.parse(text.decode(await read(metaBytes)));
+      if(!item?.key || keys.has(item.key) || !item.shape || !Array.isArray(item.origin) ||
+         item.origin.length!==3 || !item.origin.every(Number.isFinite)) throw error();
+      keys.add(item.key);
+      let mesh=meshes.get(item.shape);
+      if(meshBytes) {
+        if(mesh || meshBytes<16) throw error();
+        const header=await read(16), view=new DataView(header.buffer);
+        const points=view.getUint32(4,true), faces=view.getUint32(8,true);
+        if(text.decode(header.subarray(0,4))!=='IFM1' || points<3 || !faces ||
+           16+24*points+12*faces!==meshBytes) throw error();
+        mesh={vertices:await numbers(Float64Array,points*3),indices:await numbers(Uint32Array,faces*3)};
+        meshes.set(item.shape,mesh);
+      }
+      if(!mesh) throw error();
+      elements.push({...item,...mesh});
+    }
+  } catch(e) {
+    try { await reader.cancel(); } catch { /* aborted by a revision change */ }
+    throw e;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function prepare(elements, instanced) {
+  const box=bounds(), objects=[], map=new Map(), meshes=new Map();
+  const zero=[0,0,0];
   for (const elem of elements) {
-    const {vertices:v,indices:t}=elem;
+    const {vertices:v,indices:t,origin:offset=zero,...info}=elem;
     if (!v?.length || !t?.length) continue;
-    if (v.length%3 || t.length%3) throw Error("Geometria di anteprima incompleta");
-    const b=bounds();
-    for (let j=0; j<v.length; j+=3) grow(b,v[j],v[j+1],v[j+2]);
+    if (v.length%3 || t.length%3 || map.has(info.key)) throw Error("Geometria di anteprima incompleta");
+    // Binary records that share a mesh point at the same typed arrays. A
+    // different orientation, join or cut produces its own mesh on capture.
+    const key=instanced ? v : elem;
+    let mesh=meshes.get(key);
+    if(!mesh) {
+      const b=bounds();
+      for(let j=0; j<v.length; j+=3) grow(b,v[j],v[j+1],v[j+2]);
+      mesh={v,t,b,placements:[]};
+      meshes.set(key,mesh);
+    }
+    const b={min:add(mesh.b.min,offset),max:add(mesh.b.max,offset)};
     grow(box,...b.min); grow(box,...b.max);
     let color=/^#[0-9a-f]{6}$/i.test(elem.color) ? elem.color : palette[elem.ifcClass] || '#b7c4cd';
     const n=parseInt(color.slice(1),16);
-    const {vertices,indices,...info}=elem;
-    const obj={box:b,info,rgb:[n>>16,(n>>8)&255,n&255],first:count, size:t.length,id:objects.length+1};
+    const obj={box:b,info,rgb:[n>>16,(n>>8)&255,n&255],size:t.length,id:objects.length+1};
     objects.push(obj); map.set(elem.key,obj);
-    points+=v.length/3; count+=t.length;
+    mesh.placements.push({obj,offset});
   }
-  if (!count) throw Error("Nessuna geometria da visualizzare");
+  if (!objects.length) throw Error("Nessuna geometria da visualizzare");
   if (objects.length>=0xffffff) throw Error("Troppi oggetti per l’anteprima locale");
   const origin=middle(box), radius=Math.max(.01,Math.hypot(...add(box.max,origin,-1)));
   if (!isFinite(radius)) throw Error("Coordinate non valide");
+  // Singletons use one combined draw. Repeated shapes use one range and a
+  // compact (translation, picking ID) record for each independent occurrence.
+  const singles=[], repeats=[], groups=[];
+  let points=0, count=0, instances=0, singleCount=0;
+  for(const mesh of meshes.values()){
+    points+=mesh.v.length/3; count+=mesh.t.length;
+    if(mesh.placements.length===1){ singles.push(mesh); singleCount+=mesh.t.length; }
+    else { repeats.push(mesh); instances+=mesh.placements.length; }
+  }
+  if(!instanced && count>900000) throw Error("Attiva WebGL 2 per visualizzare questo modello.");
   const vertices=new Float32Array(points*4), indices=new Uint32Array(count);
-  let at=0;
-  for (const e of elements) {
-    if (!e.vertices?.length || !e.indices?.length) continue;
-    const obj=map.get(e.key), v=e.vertices, t=e.indices;
-    const base=at/4;
+  const placements=new Float32Array(instances*4);
+  let at=0, first=0, next=0;
+  for(const {v,t,placements:copies} of singles.concat(repeats)){
+    const shared=copies.length>1, base=at/4;
+    const delta=shared ? zero : add(copies[0].offset,origin,-1);
+    const id=shared ? 0 : copies[0].obj.id;
+    if(shared) groups.push({first,size:t.length,start:next,count:copies.length});
+    for(const {obj,offset} of copies){
+      obj.first=first;
+      if(shared) {
+        obj.instance=next;
+        placements.set([...add(offset,origin,-1),obj.id],4*next++);
+      }
+    }
     for (let j=0; j<v.length; j+=3) {
-      vertices[at++]=v[j]-origin[0]; vertices[at++]=v[j+1]-origin[1];
-      vertices[at++]=v[j+2]-origin[2]; vertices[at++]=obj.id;
+      vertices[at++]=v[j]+delta[0]; vertices[at++]=v[j+1]+delta[1];
+      vertices[at++]=v[j+2]+delta[2]; vertices[at++]=id;
     }
     for (let j=0; j<t.length; ++j) {
       if (!Number.isInteger(t[j]) || t[j]<0 || t[j]>=v.length/3) throw Error("Indice di triangolo non valido");
-      indices[obj.first+j]=base+t[j];
+      indices[first+j]=base+t[j];
     }
+    first+=t.length;
   }
   for (const b of [box,...objects.map(o=>o.box)]) {
     b.min=add(b.min,origin,-1); b.max=add(b.max,origin,-1);
   }
-  return {vertices,indices,objects,map,box,radius,origin};
+  return {vertices,indices,objects,map,box,radius,origin,placements,groups,singleCount};
 }
 
 // A light-space depth texture provides a grounded shadow. A second attachment
 // holds exact element IDs for picking, including behind the moving cut plane.
 const vertexSource = `#version 300 es
 layout(location=0) in vec4 pos;
+layout(location=1) in vec4 placement;
 uniform mat3 frame;
 uniform vec3 center,scale;
 uniform int solo;
 out vec3 world;
 flat out int idx;
 void main(){
-  world=pos.xyz; idx=int(pos.w);
+  world=pos.w==0. ? pos.xyz+placement.xyz : pos.xyz;
+  idx=int(pos.w==0. ? placement.w : pos.w);
   vec3 loc=frame*world-center;
   gl_Position=vec4(loc*scale,1.);
   if(solo!=0 && idx!=solo) gl_Position=vec4(2.,2.,2.,1.);
@@ -135,7 +237,7 @@ uniform highp sampler2D paint, ids;
 uniform mat3 frame;
 uniform vec3 center, scale;
 uniform float floorZ, grid;
-uniform bool edges;
+uniform bool edges, dark;
 out vec4 outColor;
 `+light+`
 void main(){
@@ -151,8 +253,13 @@ void main(){
     vec2 lines=abs(fract(q-.5)-.5)/max(vec2(.00001),fwidth(q));
     float fade=(1.-smoothstep(0.2,1.7,length(g.xy)/radius))*smoothstep(.05,.30,eye.z);
     float line=(1.-min(min(lines.x,lines.y),1.))*fade;
-    col=mix(vec3(.890,.916,.929),vec3(.971,.982,.987),uv.y);
-    col-=.094*line+.106*(1.-lightAt(g))*smoothstep(.05,.27,eye.z);
+    if(dark) {
+      col=mix(vec3(.13,.18,.22),vec3(.075,.104,.13),uv.y);
+      col+=.075*line-.08*(1.-lightAt(g))*smoothstep(.05,.27,eye.z);
+    } else {
+      col=mix(vec3(.890,.916,.929),vec3(.971,.982,.987),uv.y);
+      col-=.094*line+.106*(1.-lightAt(g))*smoothstep(.05,.27,eye.z);
+    }
   } else if (edges) {
     vec4 face=texture(ids,uv);
     float a=0.;
@@ -167,7 +274,7 @@ void main(){
 
 function graphics(gl,scene) {
   const {vertices,indices,objects,radius,box}=scene;
-  const indexCount=indices.length;
+  const {groups,singleCount}=scene;
   const limit=gl.getParameter(gl.MAX_TEXTURE_SIZE);
   const clean=[];
   const own=(obj,del)=>{clean.push(()=>del.call(gl,obj));return obj};
@@ -192,10 +299,17 @@ function graphics(gl,scene) {
     gl.bindBuffer(target,own(gl.createBuffer(),gl.deleteBuffer));
     gl.bufferData(target,data,gl.STATIC_DRAW);
   }
-  // Free CPU copies after uploading mesh buffers.
-  scene.vertices=scene.indices=null;
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);
+  const instanceBuffer=groups.length ? own(gl.createBuffer(),gl.deleteBuffer) : null;
+  if(instanceBuffer){
+    gl.bindBuffer(gl.ARRAY_BUFFER,instanceBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER,scene.placements,gl.STATIC_DRAW);
+    gl.vertexAttribDivisor(1,1);
+    gl.bindBuffer(gl.ARRAY_BUFFER,null);
+  }
+  // Free CPU copies after uploading mesh buffers.
+  scene.vertices=scene.indices=scene.placements=null;
   const textures=Array.from({length:5},()=>own(gl.createTexture(),gl.deleteTexture));
   function setTexture(n,w,h,depth=false,data=null){
     gl.activeTexture(gl.TEXTURE0+n); gl.bindTexture(gl.TEXTURE_2D,textures[n]);
@@ -241,6 +355,7 @@ function graphics(gl,scene) {
       gl.uniform1i(u('solo'),solo); gl.uniform1i(u('selected'),selected);
       gl.uniform1i(u('shadow'),0); gl.uniform1i(u('paint'),1); gl.uniform1i(u('ids'),2);
       gl.uniform1i(u('palette'),4); gl.uniform1i(u('edges'),+cam.edges);
+      gl.uniform1i(u('dark'),+cam.dark);
       gl.uniform1f(u('radius'),radius); gl.uniform1f(u('floorZ'),box.min[2]-.001*radius);
       gl.uniform1f(u('grid'),cam.grid);
     }
@@ -248,7 +363,20 @@ function graphics(gl,scene) {
     const renderMesh=()=>{
       const obj=objects[solo-1];
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-      gl.drawElements(gl.TRIANGLES,obj?.size ?? indexCount,gl.UNSIGNED_INT,(obj?.first||0)*4);
+      if(obj?.instance===undefined && (obj || singleCount)){
+        gl.drawElements(gl.TRIANGLES,obj?.size ?? singleCount,gl.UNSIGNED_INT,(obj?.first||0)*4);
+      }
+      if(!instanceBuffer || (obj && obj.instance===undefined)) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER,instanceBuffer);
+      gl.enableVertexAttribArray(1);
+      const drawCopies=(first,size,start,count)=>{
+        gl.vertexAttribPointer(1,4,gl.FLOAT,false,16,16*start);
+        gl.drawElementsInstanced(gl.TRIANGLES,size,gl.UNSIGNED_INT,first*4,count);
+      };
+      if(obj) drawCopies(obj.first,obj.size,obj.instance,1);
+      else for(const g of groups) drawCopies(g.first,g.size,g.start,g.count);
+      gl.disableVertexAttribArray(1);
+      gl.bindBuffer(gl.ARRAY_BUFFER,null);
     };
     gl.bindVertexArray(vao); gl.enable(gl.DEPTH_TEST);
     const shadowKey=solo+':'+section.join(',');
@@ -321,8 +449,6 @@ export function createViewer(container,data) {
   }
   const api={destroy,focus:()=>false,highlight:()=>{}};
   let scene;
-  try { scene=prepare(data?.elements||[]); }
-  catch(e){ fail(e.message); return api; }
   root.innerHTML=`<canvas tabindex="0" aria-label="Anteprima del modello. Frecce per ruotare, più o meno per lo zoom, Home per centrare."></canvas>
     <div class="ifv-tools" role="group" aria-label="Vista">
       ${btn('reset','Ripristina vista e sezione')}${btn('top','Pianta dall’alto',false)}${btn('edges','Mostra spigoli',true)}
@@ -348,6 +474,8 @@ export function createViewer(container,data) {
     </aside>`;
   const canvas=$('canvas'), info=$('.ifv-info'), range=$('input'), axis=$('.ifv-axes'), help=$('.ifv-help');
   const gl=canvas.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:false});
+  try { scene=prepare(data?.elements||[],!!gl); }
+  catch(e){ fail(e.message); return api; }
   if(gl) {
     try{gfx=graphics(gl,scene)}
     catch(e){console.warn(e); fail('Errore grafico. Prova un browser con WebGL 2 attivo.');return api}
@@ -365,10 +493,12 @@ export function createViewer(container,data) {
   function invalidate(){
     if(!frame&&!failed) frame=requestAnimationFrame(redraw);
   }
+  on(window,'ifsee-theme',invalidate);
   // Camera moves use model units, so zooming remains anchored under a pointer.
   function redraw(){
     frame=0;
     if(!gfx || !W || !H) return;
+    cam.dark=document.documentElement.dataset.theme==='dark';
     cam.basis=axes(angle,elevation);
     const [right,up]=cam.basis;
     const target=scene.objects[fit-1]?.box ?? box;
@@ -623,8 +753,8 @@ function software(canvas,scene) {
       const a=k*4;
       rgba[a+3]=255;
       if(!hit[k]){
-        const l=247-18*k/size;
-        rgba[a]=l;rgba[a+1]=l+5;rgba[a+2]=l+9;
+        const l=cam.dark ? 19+14*k/size : 247-18*k/size;
+        rgba[a]=l;rgba[a+1]=l+(cam.dark?9:5);rgba[a+2]=l+(cam.dark?18:9);
       } else if(cam.edges && (hit[k-1]!==hit[k] || hit[k-w]!==hit[k])){
         rgba[a]*=.7;rgba[a+1]*=.7;rgba[a+2]*=.7;
       }

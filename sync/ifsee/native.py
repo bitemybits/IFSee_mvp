@@ -5,8 +5,10 @@ transaction can be discarded without touching a published revision.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import gc
 import json
+from math import isclose
 import os
 import sys
 import time
@@ -117,9 +119,12 @@ def data_fingerprint(groups):
     return digest({s:{k:scalar(v) for k,v in group.items()} for s,group in groups})
 
 
-def make_property(m, key, value):
-    kind = value_type(value)
-    v = str(value) if kind in ("IfcLabel", "IfcText") else value
+TEXT_TYPES = ("IfcLabel", "IfcText", "IfcIdentifier")
+
+
+def make_property(m, key, value, group, item):
+    kind = value_type(value, group, key, item)
+    v = str(value) if kind in TEXT_TYPES else value
     return m.create_entity("IfcPropertySingleValue", Name=key, NominalValue=m.create_entity(kind, v))
 
 
@@ -147,13 +152,41 @@ def validate_class(cls):
     require(ty is not None and not definition.is_abstract(), "Classe IFC non supportata: "+cls)
 
 
-def create_product(m, index, row):
+class MeshInputs:
+    """Decode packed shapes lazily. Keep offsets, never a second in-memory model."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.size = os.fstat(stream.fileno()).st_size if stream is not None else 0
+        self.checked = {}
+
+    def load(self, row, reused=False):
+        expected = row["item"]["shape"]
+        if "meshRef" in row:
+            require("mesh" not in row and row["meshRef"] == expected and self.stream is not None,
+                    "Riferimento mesh non valido")
+            start, length = row["meshOffset"], row["meshLength"]
+            require(type(start) is int and type(length) is int
+                    and start >= 0 and length > 0 and start + length <= self.size,
+                    "Intervallo mesh non valido")
+            if reused and self.checked.get(expected) == (start, length):
+                return None
+            from .mesh import unpack
+            self.stream.seek(start)
+            data = self.stream.read(length)
+            require(len(data) == length, "Mesh incompleta")
+            shape = unpack(data)
+        else:
+            require("mesh" in row, "Geometria modificata ma assente")
+            shape = row["mesh"]
+        require(digest(shape) == expected, "Impronta mesh non valida")
+        if "meshRef" in row:
+            self.checked[expected] = (start, length)
+        return shape
+
+
+def tessellation(m, index, item, shape):
     new = m.create_entity
-    item, shape = row["item"], row["mesh"]
-    cls = item["ifcClass"]
-    validate_class(cls)
-    point = new("IfcCartesianPoint", item["origin"])
-    placement = new("IfcLocalPlacement", RelativePlacement=new("IfcAxis2Placement3D", Location=point))
     points = new("IfcCartesianPointList3D", CoordList=coords(shape))
     triangles = new("IfcTriangulatedFaceSet", Coordinates=points, CoordIndex=faces(shape))
     rep = new("IfcShapeRepresentation", ContextOfItems=m.by_id(index["context"]),
@@ -167,56 +200,123 @@ def create_product(m, index, row):
             shading = new("IfcSurfaceStyleShading", SurfaceColour=colour)
             palette[rgb] = new("IfcSurfaceStyle", Name=rgb, Side="BOTH", Styles=[shading]).id()
         new("IfcStyledItem", Item=triangles, Styles=[m.by_id(palette[rgb])])
+    return rep
+
+
+ZERO = (0., 0., 0.)
+
+
+def representation_map(m, index, row, meshes, maps):
+    # A colour is attached to the face set. Never share across different finishes.
+    item = row["item"]
+    key = (item["shape"], item.get("color"))
+    shape = meshes.load(row, reused=key in maps)
+    if key not in maps:
+        rep = tessellation(m, index, item, shape)
+        maps[key] = m.create_entity("IfcRepresentationMap", MappingOrigin=axes(m, ZERO),
+                                    MappedRepresentation=rep).id()
+    return m.by_id(maps[key])
+
+
+def attach_properties(m, product, item, additions, existing=None):
+    # Each generated property set belongs to one occurrence. Append without
+    # removing entities from a reopened RocksDB model.
+    fields = []
+    for name, values in additions:
+        group = []
+        for key, value in values.items():
+            prop = make_property(m, key, value, name, item)
+            fields.append([name, key, prop.id()])
+            group.append(prop)
+        if existing and name in existing:
+            pset = existing[name]
+            pset.HasProperties = (*pset.HasProperties, *group)
+        else:
+            pset = m.create_entity("IfcPropertySet", GlobalId=gid(item["guid"], name),
+                                   Name=name, HasProperties=group)
+            m.create_entity("IfcRelDefinesByProperties", GlobalId=gid(item["guid"], name, "rel"),
+                            RelatedObjects=[product], RelatingPropertyDefinition=pset)
+    return fields
+
+
+def create_product(m, index, row, meshes, maps):
+    new = m.create_entity
+    item = row["item"]
+    cls = item["ifcClass"]
+    validate_class(cls)
+    placement = new("IfcLocalPlacement", RelativePlacement=axes(m, item["origin"]))
+    source_id = None
+    if row.get("shared"):
+        source = representation_map(m, index, row, meshes, maps)
+        source_id = source.id()
+        transform = new("IfcCartesianTransformationOperator3D",
+                        LocalOrigin=new("IfcCartesianPoint", ZERO), Scale=1.)
+        mapped = new("IfcMappedItem", MappingSource=source, MappingTarget=transform)
+        rep = new("IfcShapeRepresentation", ContextOfItems=m.by_id(index["context"]),
+                  RepresentationIdentifier="Body", RepresentationType="MappedRepresentation", Items=[mapped])
+    else:
+        rep = tessellation(m, index, item, meshes.load(row))
     body = new("IfcProductDefinitionShape", Representations=[rep])
     product = new(cls, GlobalId=item["guid"], Name=item["name"][:255] or None,
                   Tag=item["uid"][:255], ObjectPlacement=placement, Representation=body)
     # One containment relation per element makes elements independently replaceable.
     new("IfcRelContainedInSpatialStructure", GlobalId=gid(item["guid"], "contained"),
         RelatingStructure=m.by_id(index["levels"][item["level"]]), RelatedElements=[product])
-    fields = {}
-    for set_name, values in props(item):
-        group = []
-        for label, value in values.items():
-            prop = make_property(m, label, value)
-            fields[set_name, label] = prop.id()
-            group.append(prop)
-        pset = new("IfcPropertySet", GlobalId=gid(item["guid"], set_name),
-                   Name=set_name, HasProperties=group)
-        new("IfcRelDefinesByProperties", GlobalId=gid(item["guid"], set_name, "rel"),
-            RelatedObjects=[product], RelatingPropertyDefinition=pset)
+    fields = attach_properties(m, product, item, props(item))
     return dict(id=product.id(), guid=item["guid"], color=item.get("color"), level=item["level"], cls=cls, shape=item["shape"],
-                props=[[a,b,i] for (a,b), i in fields.items()])
+                origin=item["origin"], mapId=source_id, props=fields)
 
 
-def change_product(m, old, row):
+def change_product(m, index, old, row, meshes, maps):
     item = row["item"]
     incoming = {(s, k):v for s, group in props(item) for k,v in group.items()}
     if (old["cls"] != item["ifcClass"] or old["level"] != item["level"] or
             old.get("color") != item.get("color") or
-            incoming.keys() != {(s,k) for s,k,i in old["props"]}):
+            not all((s,k) in incoming for s, k, i in old["props"])):
         return False
-    if old["shape"] != item["shape"]:
-        require("mesh" in row, "Geometria modificata ma assente")
     obj = m.by_id(old["id"])
-    obj.Name = item["name"][:255] or None
-    obj.Tag = item["uid"][:255]
+    name, tag = item["name"][:255] or None, item["uid"][:255]
+    if obj.Name != name:
+        obj.Name = name
+    if obj.Tag != tag:
+        obj.Tag = tag
     point = obj.ObjectPlacement.RelativePlacement.Location
     if tuple(item["origin"]) != point.Coordinates:
         point.Coordinates = item["origin"]
+    old["origin"] = item["origin"]
     if old["shape"] != item["shape"]:
-        face = obj.Representation.Representations[0].Items[0]
-        face.Coordinates.CoordList = coords(row["mesh"])
-        face.CoordIndex = faces(row["mesh"])
+        target = obj.Representation.Representations[0].Items[0]
+        if old.get("mapId") is not None:
+            # Copy on write. Changing the shared source would also change the
+            # geometry of every sibling, including ones outside this patch.
+            require(target.is_a() == "IfcMappedItem" and target.MappingSource.id() == old["mapId"],
+                    "Istanza IFC inattesa")
+            source = representation_map(m, index, row, meshes, maps)
+            target.MappingSource = source
+            old["mapId"] = source.id()
+        else:
+            require(target.is_a()=="IfcTriangulatedFaceSet", "Geometria IFC inattesa")
+            shape = meshes.load(row)
+            target.Coordinates.CoordList = coords(shape)
+            target.CoordIndex = faces(shape)
         old["shape"] = item["shape"]
     for s, k, i in old["props"]:
-        v = incoming[s,k]
+        v = incoming.pop((s,k))
         value = m.by_id(i).NominalValue
-        if value.is_a() != value_type(v):
+        if value.is_a() != value_type(v, s, k, item):
             return False
-        if value.is_a() in ("IfcLabel","IfcText"):
+        if value.is_a() in TEXT_TYPES:
             v = str(v)
         if v != value.wrappedValue:
             value.wrappedValue = v
+    if incoming:
+        existing = {r.RelatingPropertyDefinition.Name: r.RelatingPropertyDefinition for r in obj.IsDefinedBy}
+        require(set(existing) == {s for s, k, i in old["props"]}, "Gruppi di proprietà IFC inattesi")
+        additions = {}
+        for (s,k),v in incoming.items():
+            additions.setdefault(s, {})[k] = v
+        old["props"].extend(attach_properties(m, obj, item, additions.items(), existing))
+        old["extended"] = True
     return True
 
 
@@ -240,15 +340,21 @@ def build(base):
     else:
         step = progress("build", "Creazione elementi IFC", info.get("patchCount"))
     done = 0
-    with (base/"patch.ndjson").open("rb") as stream:
+    maps = {(v["shape"], v.get("color")): v["mapId"] for v in products.values() if v.get("mapId")}
+    packed = base/"meshes.bin"
+    with (base/"patch.ndjson").open("rb") as stream, (
+            packed.open("rb") if packed.is_file() else nullcontext(None)) as binary:
+        meshes = MeshInputs(binary)
         for line in stream:
             row = json.loads(line)
             key = row["item"]["key"]
-            step(done, row["item"], force=done == 0 or len(line) >= 1024 * 1024)
+            heavy = (len(line) >= 1024 * 1024 or
+                     (row.get("meshLength", 0) >= 1024 * 1024 and row.get("meshRef") not in meshes.checked))
+            step(done, row["item"], force=done == 0 or heavy)
             if info["incremental"]:
-                require(change_product(m, products[key], row), "Modifica strutturale")
+                require(change_product(m, index, products[key], row, meshes, maps), "Modifica strutturale")
             else:
-                products[key] = create_product(m, index, row)
+                products[key] = create_product(m, index, row, meshes, maps)
             # Unchanged products keep the fingerprint from the previous index.
             # Every fingerprint is checked against the independent audit stream.
             products[key]["fields"] = data_fingerprint(props(row["item"]))
@@ -269,12 +375,50 @@ def build(base):
     step(len(products), force=True)
 
 
+def check_axes(placement):
+    require(placement.is_a() == "IfcAxis2Placement3D" and placement.Axis is None
+            and placement.RefDirection is None, "Orientamento IFC inatteso")
+    return placement.Location.Coordinates
+
+
+def product_face(product, entry, exact_origin=None):
+    # The Revit transform was already baked into the local vertices. Only
+    # translation belongs on the occurrence. Both map transforms are identities.
+    placement = product.ObjectPlacement
+    require(placement.PlacementRelTo is None, "Posizione IFC relativa inattesa")
+    origin = check_axes(placement.RelativePlacement)
+    if exact_origin is not None:
+        require(tuple(exact_origin) == origin, "Posizione IFC non valida")
+    elif "origin" in entry:
+        # STEP text may round the final digits of a double.
+        require(len(origin) == 3 and all(isclose(a, b, rel_tol=1e-14, abs_tol=1e-9)
+                for a, b in zip(entry["origin"], origin, strict=True)), "Posizione STEP non valida")
+    rep, = product.Representation.Representations
+    if entry.get("mapId") is not None:
+        mapped, = rep.Items
+        require(rep.RepresentationType == "MappedRepresentation" and mapped.is_a() == "IfcMappedItem",
+                "Istanza IFC mancante")
+        source, transform = mapped.MappingSource, mapped.MappingTarget
+        require(source.id() == entry["mapId"] and check_axes(source.MappingOrigin) == ZERO,
+                "Origine istanza IFC non valida")
+        require(transform.is_a() == "IfcCartesianTransformationOperator3D"
+                and transform.LocalOrigin.Coordinates == ZERO and transform.Scale == 1.
+                and transform.Axis1 is None and transform.Axis2 is None and transform.Axis3 is None,
+                "Trasformazione istanza IFC non valida")
+        rep = source.MappedRepresentation
+    face, = rep.Items
+    require(rep.RepresentationType == "Tessellation" and face.is_a() == "IfcTriangulatedFaceSet",
+            "Geometria IFC inattesa")
+    return face
+
+
 def verify(m, base):
     """Check persisted IDs, complete mapped fields and geometry against the canonical source."""
     index = json.loads((base/"index.json").read_bytes())["products"]
     require(m.schema_identifier=="IFC4" and len(m.by_type("IfcProject"))==1, "Progetto IFC4 non valido")
     require(len(m.by_type("IfcElement"))==len(index), "Conteggio elementi errato")
     total = len(index)
+    checked_faces = {}
     step = progress("verify", "Verifica geometrie e proprietà", total)
     with (base/"verify.ndjson").open("rb") as stream:
         for done, line in enumerate(stream):
@@ -285,23 +429,32 @@ def verify(m, base):
             require(product.is_a()==item["ifcClass"] and product.GlobalId==item["guid"]
                     and (product.Name or "")==item["name"][:255] and product.Tag==item["uid"][:255],
                     "Identità IFC inattesa")
-            require(tuple(item["origin"])==product.ObjectPlacement.RelativePlacement.Location.Coordinates,
-                    "Posizione IFC non valida")
-            face = product.Representation.Representations[0].Items[0]
-            # Rehash actual native geometry (including triangle indices), never trust just the cache.
-            shape = dict(vertices=[n for t in face.Coordinates.CoordList for n in t],
-                         indices=[i-1 for t in face.CoordIndex for i in t])
-            require(digest(shape) == item["shape"], "Geometria IFC diversa dalla sorgente")
-            del shape
+            face = product_face(product, entry, item["origin"])
+            # Hash actual persisted vertices and triangles once per native face.
+            # Compare the result to the canonical source for *every* occurrence.
+            face_id = face.id()
+            if face_id not in checked_faces:
+                shape = dict(vertices=[n for t in face.Coordinates.CoordList for n in t],
+                             indices=[i-1 for t in face.CoordIndex for i in t])
+                checked_faces[face_id] = digest(shape)
+                del shape
+            require(checked_faces[face_id] == item["shape"] == entry["shape"],
+                    "Geometria IFC diversa dalla sorgente")
             groups = list(props(item))
             require(data_fingerprint(groups) == entry["fields"], "Impronta proprietà IFC inattesa")
             expected = {(s,k):v for s,group in groups for k,v in group.items()}
+            if entry.get("extended"):
+                attached = [(pset.Name, prop.Name, prop.id()) for rel in product.IsDefinedBy
+                            for pset in [rel.RelatingPropertyDefinition] for prop in pset.HasProperties]
+                require(sorted(attached) == sorted(map(tuple, entry["props"])),
+                        "Gruppi di proprietà IFC incompleti")
             for s,k,i in entry["props"]:
                 value = m.by_id(i).NominalValue
                 v = expected.pop((s,k))
-                if value_type(v) in ("IfcLabel", "IfcText"):
+                kind = value_type(v, s, k, item)
+                if kind in TEXT_TYPES:
                     v = str(v)
-                require(value.is_a()==value_type(v) and value.wrappedValue==v,
+                require(value.is_a()==kind and value.wrappedValue==v,
                         "Proprietà non conservata: "+k)
             require(not expected, "Proprietà mancanti")
     require(not index, "Verifica IFC incompleta")
@@ -325,7 +478,7 @@ def publish(base, output):
     require(not check.statements, "Verifica schema fallita: " + str(check.statements[:1])[:400])
     index = json.loads((base/"index.json").read_bytes())
     ids = set()
-    expectations = {v["guid"]:v["fields"] for v in index["products"].values()}
+    expectations = {v["guid"]:v for v in index["products"].values()}
     step = progress("publish_verify", "Verifica elementi pubblicati", len(expectations))
     for product in restored.by_type("IfcElement"):
         step(len(ids), lambda: {"ifcClass": product.is_a(), "name": product.Name}, force=not ids)
@@ -333,11 +486,18 @@ def publish(base, output):
                 product.Representation and product.ObjectPlacement, "Oggetto IFC incompleto")
         require(index["byGuid"][product.GlobalId]==product.id()
                 and restored.by_guid(product.GlobalId).id()==product.id(), "GlobalId IFC non valido")
+        entry = expectations[product.GlobalId]
+        level = product.ContainedInStructure[0].RelatingStructure
+        require(product.is_a() == entry["cls"] and level.is_a() == "IfcBuildingStorey"
+                and level.id() == index["levels"][entry["level"]]
+                and level.Name == (entry["level"] or "Senza livello")[:255],
+                "Classe o livello STEP inatteso")
+        product_face(product, entry)
         # Run this on STEP readback, independently of the native ID table.
         groups = [(rel.RelatingPropertyDefinition.Name,
                    {p.Name:p.NominalValue.wrappedValue for p in rel.RelatingPropertyDefinition.HasProperties})
                   for rel in product.IsDefinedBy]
-        require(data_fingerprint(groups) == expectations[product.GlobalId],
+        require(data_fingerprint(groups) == entry["fields"],
                 "Dati pubblicati diversi dalla versione verificata")
         ids.add(product.GlobalId)
     require(len(ids)==len(index["products"]), "Elementi IFC mancanti")

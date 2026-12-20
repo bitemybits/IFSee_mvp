@@ -13,8 +13,8 @@ import sys
 import tempfile
 import uuid
 
-OLD = "0.4.0-preview.1"
-NEW = "0.4.1-preview.1"
+PREVIOUS = ("0.4.0-preview.1", "0.4.1-preview.1")
+NEW = "0.5.0-preview.1"
 BACKUP = "app-before-" + NEW
 MODULES = "__init__ __main__ capture demo native quality server store".split()
 WEB = "index.html app.js style.css screener.js screener.css viewer.js viewer.css".split()
@@ -52,17 +52,39 @@ exit 0
     require(proc.returncode == 0, "Could not confirm that IFSee is idle. Check Windows PowerShell.")
 
 
-def check_folder(folder, version):
+def check_rollback(root):
+    # A 0.4 worker cannot resume a 0.5 job or publish an unverified snapshot.
+    # Only Sync removes this marker. Propagate I/O errors and leave all data intact.
+    for directory in (root/"data", root/"demo"/"data"):
+        marker = directory/"ifc-pending"
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        raise RuntimeError(
+            f"IFC conversions pending in {directory}. Start Sync or Demo 0.5, "
+            "retry failed conversions and wait for all revisions to be ready before rollback.")
+
+
+def check_folder(folder, *accepted):
     require(folder.is_dir(), f"Missing folder {folder}")
     for p in chain([folder], folder.rglob("*")):
         require(not p.is_symlink() and not p.is_junction(), f"Unexpected linked path {p}")
-    required = REQUIRED | ({'ifsee/fields.py', 'ifsee/progress.py'} if version == NEW else set())
-    require(all((folder/f).is_file() for f in required), f"Incomplete app in {folder}")
+    require(all((folder/f).is_file() for f in REQUIRED), f"Incomplete app in {folder}")
     tree = ast.parse((folder/"ifsee"/"__init__.py").read_bytes())
     versions = [ast.literal_eval(line.value) for line in tree.body
                 if isinstance(line, ast.Assign) and any(isinstance(k, ast.Name) and
                 k.id == "__version__" for k in line.targets)]
-    require(versions == [version], f"Expected Sync {version} in {folder}")
+    require(len(versions) == 1 and versions[0] in accepted,
+            f"Expected Sync {' or '.join(accepted)} in {folder}")
+    version = versions[0]
+    if version in (PREVIOUS[1], NEW):
+        require(all((folder/"ifsee"/f).is_file() for f in ("fields.py", "progress.py")),
+                f"Incomplete app in {folder}")
+    if version == NEW:
+        require(all((folder/"ifsee"/f).is_file() for f in ("mesh.py", "mapping.py", "background.py")),
+                f"Incomplete app in {folder}")
+    return version
 
 
 def stage_app(live, package, stage):
@@ -100,19 +122,23 @@ def apply(root, package, action):
     live, backup = root/"app", root/BACKUP
     check_idle(root)
     if action == "rollback":
-        check_folder(backup, OLD)
+        previous = check_folder(backup, *PREVIOUS)
+        check_rollback(root)
         if live.exists():
             check_folder(live, NEW)
             saved = root/("app-after-" + NEW + "-" + uuid.uuid4().hex)
             check_idle(root)
+            check_rollback(root)
             swap(live, backup, saved)
             print(f"Saved updated application in {saved}")
         else:
             # Recover from an interruption between the two directory renames.
+            check_idle(root)
+            check_rollback(root)
             backup.rename(live)
-        print(f"Restored IFSee Sync {OLD}")
+        print(f"Restored IFSee Sync {previous}")
     elif action == "update":
-        check_folder(live, OLD)
+        check_folder(live, *PREVIOUS)
         with tempfile.TemporaryDirectory(dir=root, prefix="update-") as tmp:
             stage = Path(tmp)/"app"
             stage_app(live, package, stage)

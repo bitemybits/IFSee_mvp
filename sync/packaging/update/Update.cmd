@@ -7,6 +7,6 @@ set "RESULT=%errorlevel%"
 pause
 exit /b %RESULT%
 :missing
-echo IFSee Sync 0.4.0 is required. Run this file from your usual Windows account.
+echo IFSee Sync 0.4.0 or 0.4.1 is required. Run this file from your usual Windows account.
 pause
 exit /b 1

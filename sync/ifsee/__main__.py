@@ -55,7 +55,7 @@ def main():
         logging.basicConfig(level=logging.INFO, handlers=[
             RotatingFileHandler(root/"ifsee.log",maxBytes=2000000,backupCount=3,encoding="utf8"),
             logging.StreamHandler()], format="%(asctime)s %(levelname)s %(message)s")
-        repo = Repository(root/"data")
+        repo = Repository(root/"data", background=True)
         httpd.repo = repo
         stop = threading.Event()
         if args.demo:

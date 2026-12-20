@@ -1,4 +1,4 @@
-"""Read-only loopback web interface and private disk inbox consumer."""
+"""Loopback web interface, revision-scoped IFC retry and private disk inbox consumer."""
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .capture import encode
+from .background import ready
 from .quality import csv_report
 from .store import APP
 
@@ -22,7 +23,7 @@ STATIC = {"/":"index.html",**{"/"+p:p for p in
     ["index.html","viewer.css","screener.css","style.css","app.js","viewer.js","screener.js"]}}
 HTTP_TYPES = {".js":"text/javascript", ".html":"text/html", ".css":"text/css"}
 READY = re.compile(r"([a-f0-9]{32})\.ready")
-ENDPOINT = re.compile(r"/api/exports/([a-f0-9]{32})/(preview|model\.ifc|quality|quality\.csv)")
+ENDPOINT = re.compile(r"/api/exports/([a-f0-9]{32})/(preview|preview\.bin|model\.ifc|quality|quality\.csv)")
 
 
 def read_json(path):
@@ -66,11 +67,17 @@ class CapturedRows:
                 raw.seek(0)
             return sum(1 for line in raw if not line.isspace())
 
-    def __iter__(self):
-        with self.path.open("r", encoding="utf-8-sig") as raw:
+    def encoded_lines(self):
+        with self.path.open("rb") as raw:
+            if raw.read(3) != b"\xef\xbb\xbf":
+                raw.seek(0)
             for line in raw:
                 if not line.isspace():
-                    yield json.loads(line)
+                    yield line
+
+    def __iter__(self):
+        for line in self.encoded_lines():
+            yield json.loads(line)
 
 
 def ingest_next(repo, inbox):
@@ -143,6 +150,30 @@ class Handler(BaseHTTPRequestHandler):
         self.begin(mime, len(body), status, name, zip_it)
         self.wfile.write(body)
 
+    def do_POST(self):
+        # The web API has one narrowly scoped action. A cross-site form cannot
+        # provide the custom header, and we do not grant cross-origin preflight.
+        host = self.headers.get("Host")
+        port = self.server.server_port
+        if (host not in {f"127.0.0.1:{port}", f"localhost:{port}"} or
+                self.headers.get("Origin") != "http://"+host or
+                self.headers.get("Sec-Fetch-Site") == "cross-site" or
+                self.headers.get("X-IFSee-Retry") != "1"):
+            return self.send({"error":"Solo accesso locale"}, 403)
+        match = re.fullmatch(r"/api/exports/([a-f0-9]{32})/retry", self.path)
+        if not match:
+            return self.send({"error":"Risorsa non trovata"}, 404)
+        try:
+            accepted = self.server.repo.retry(match[1])
+        except KeyError:
+            return self.send({"error":"Versione non trovata"}, 404)
+        except Exception:
+            logging.exception("Riavvio conversione")
+            return self.send({"error":"Impossibile riavviare la conversione"}, 500)
+        if not accepted:
+            return self.send({"error":"Conversione già pronta o in corso"}, 409)
+        return self.send({"ifcStatus":"queued"}, 202)
+
     def do_GET(self):
         port = self.server.server_port
         local = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -181,10 +212,17 @@ class Handler(BaseHTTPRequestHandler):
         rec = repo.get(uid)
         filename = "IFSee-"+uid[:8]+f'-V{rec["version"]:02d}'
         if action == "model.ifc":
+            if not ready(rec):
+                return self.send({"error":"Conversione IFC non completata","ifcStatus":rec.get("ifcStatus")},409)
             file = repo.publish(uid)
             with file.open("rb") as src:
                 self.begin("application/octet-stream",file.stat().st_size,filename=filename+".ifc")
                 shutil.copyfileobj(src,self.wfile,256*1024)
+        elif action == "preview.bin":
+            self.begin("application/octet-stream")
+            # Stream one unique shape at a time without another in-memory model.
+            for part in repo.preview_binary(uid):
+                self.wfile.write(part)
         elif action == "quality":
             self.send(repo.quality(uid))
         elif action == "quality.csv":

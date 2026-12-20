@@ -22,7 +22,10 @@ if not args.html:
             state=json.load(urlopen(origin+"api/exports",timeout=4))
             if state["errors"]:
                 raise ValueError(state["errors"])
-            if len(state["exports"]) == 3:
+            if any(r.get("ifcStatus") == "failed" for r in state["exports"]):
+                raise ValueError("Demo conversion failed")
+            if len(state["exports"]) == 3 and all(
+                    r.get("ifcStatus", "ready") == "ready" for r in state["exports"]):
                 break
         except OSError:
             pass
@@ -42,6 +45,16 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as p:
         page.set_offline(True) if hasattr(page,'set_offline') else page.context.set_offline(True)
     page.goto(origin)
     page.wait_for_selector('.ifv canvas')
+    page.locator('#if-details').click()
+    report = page.locator('#if-mapping-report')
+    report.locator('summary').last.click()
+    assert 'Parametri principali' in report.inner_text()
+    assert 'Reference' in report.inner_text() and 'UniqueId' in report.inner_text()
+    assert 'Pset_WallCommon' in report.inner_text()
+    if not report.locator('details').first.evaluate('(el) => el.open'):
+        report.locator('summary').first.click()
+    assert 'IfcWall' in report.inner_text()
+    page.keyboard.press('Escape')
     for n, count in enumerate((199,196,192)):
         page.locator('#if-list button').nth(n).click()
         page.wait_for_selector('.ifv canvas')

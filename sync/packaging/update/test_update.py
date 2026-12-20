@@ -16,7 +16,11 @@ def files(folder):
 
 
 def fixture(folder, version):
-    names = update.REQUIRED | ({'ifsee/fields.py', 'ifsee/progress.py'} if version == update.NEW else set())
+    names = set(update.REQUIRED)
+    if version in ('0.4.1-preview.1', update.NEW):
+        names.update({'ifsee/fields.py', 'ifsee/progress.py'})
+    if version == update.NEW:
+        names.update({'ifsee/mesh.py', 'ifsee/mapping.py', 'ifsee/background.py'})
     for name in names:
         p = folder/name
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -33,7 +37,7 @@ class UpdateTest(unittest.TestCase):
         self.live = self.root/'app'
         self.backup = self.root/update.BACKUP
         self.payload = self.package/'payload'
-        fixture(self.live, update.OLD)
+        fixture(self.live, "0.4.0-preview.1")
         fixture(self.payload, update.NEW)
         (self.payload/'ifsee/additional.py').write_bytes(b'# new module')
         self.manifest()
@@ -77,6 +81,82 @@ class UpdateTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): self.apply()
         self.assertEqual(files(self.live),self.original)
         self.assertFalse(self.backup.exists())
+
+    def test_update_from_progress_release_preserves_earlier_backup(self):
+        fixture(self.live, "0.4.1-preview.1")
+        old_backup = self.root/"app-before-0.4.1-preview.1"
+        fixture(old_backup, "0.4.0-preview.1")
+        previous = files(self.live)
+        oldest = files(old_backup)
+        self.apply()
+        self.assertEqual(files(self.backup), previous)
+        self.assertEqual(files(self.live), previous | files(self.payload))
+        self.apply('rollback')
+        self.assertEqual(files(self.live), previous)
+        self.assertEqual(files(old_backup), oldest)
+        self.assertEqual(self.untouched(), self.rest)
+
+    def test_unsupported_release_is_left_untouched(self):
+        fixture(self.live, "0.5.1-preview.1")
+        original = files(self.live)
+        with self.assertRaisesRegex(RuntimeError, "Expected Sync"):
+            self.apply()
+        self.assertEqual(files(self.live), original)
+        self.assertFalse(self.backup.exists())
+
+    def test_new_modules_are_required_even_with_consistent_manifest(self):
+        for name in ("progress.py", "fields.py", "mesh.py", "mapping.py", "background.py"):
+            with self.subTest(module=name):
+                module = self.payload/"ifsee"/name
+                before = module.read_bytes()
+                module.unlink()
+                self.manifest()
+                with self.assertRaisesRegex(RuntimeError, "Incomplete app"):
+                    self.apply()
+                module.write_bytes(before)
+        self.assertEqual(files(self.live), self.original)
+        self.assertFalse(self.backup.exists())
+
+    def test_rollback_blocked_until_background_work_finishes(self):
+        self.apply()
+        installed = files(self.live)
+        for directory in (self.root/"data", self.root/"demo"/"data"):
+            marker = directory/"ifc-pending"
+            marker.write_bytes(b"")
+            with self.assertRaisesRegex(RuntimeError, "IFC conversions pending"):
+                self.apply('rollback')
+            self.assertTrue(marker.is_file())
+            self.assertEqual(files(self.backup), self.original)
+            self.assertEqual(files(self.live), installed)
+            marker.unlink()
+        self.apply('rollback')
+        self.assertEqual(files(self.live), self.original)
+
+    def test_conversion_starts_during_rollback_preflight(self):
+        self.apply()
+        installed = files(self.live)
+        marker = self.root/"data"/"ifc-pending"
+        self.proc.reset_mock()
+        def new_job(*args, **kwargs):
+            if self.proc.call_count == 2:
+                marker.touch()
+            return type('Result',(),{'returncode':0})()
+        self.proc.side_effect = new_job
+        with self.assertRaisesRegex(RuntimeError, "IFC conversions pending"):
+            self.apply('rollback')
+        self.assertEqual(files(self.live), installed)
+        self.assertEqual(files(self.backup), self.original)
+        self.assertTrue(marker.is_file())
+
+    def test_pending_marker_protects_recovery_path(self):
+        self.live.rename(self.backup)
+        marker = self.root/"data"/"ifc-pending"
+        marker.touch()
+        with self.assertRaisesRegex(RuntimeError, "IFC conversions pending"):
+            self.apply('rollback')
+        self.assertFalse(self.live.exists())
+        self.assertTrue(marker.is_file())
+        self.assertEqual(files(self.backup), self.original)
 
     def test_pending(self):
         for name in ('abc.ready', 'abc.partial'):

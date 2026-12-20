@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT/"packaging"/"update"
-NAME = "IFSee-Sync-0.4.1-preview.1-Windows-Update"
+NAME = "IFSee-Sync-0.5.0-preview.1-Windows-Update"
 
 
 def build(destination):

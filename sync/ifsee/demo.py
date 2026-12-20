@@ -52,9 +52,18 @@ def demo(version: int) -> tuple[dict, list[dict]]:
     wood, cedar = "#bf703c", "#e29a54"
     glass = ["#5c868d", "#789fa6", "#83aeb5", "#6797a2"]
 
+    # Synthetic Revit fields for exercising the category and coverage report.
+    categories = dict(Beam="Telaio strutturale", Column="Pilastri strutturali",
+                      Slab="Pavimenti", Wall="Muri", Window="Finestre", Door="Porte",
+                      Railing="Ringhiere", StairFlight="Rampe di scale",
+                      FurnishingElement="Arredi", BuildingElementProxy="Modelli generici",
+                      Plate="Modelli generici", DiscreteAccessory="Accessori",
+                      Member="Montanti facciata continua")
+
     def add(uid, cls, name, level, colour, *parts, source="", rating=None,
             bearing=None, reference=True, kind=None):
-        props = {}
+        props = dict(Category=categories[cls], Family=name, Mark=uid,
+                     Workset="Struttura" if source else "Architettura")
         if reference:
             props["Reference"] = uid.upper()
         if rating is not None:

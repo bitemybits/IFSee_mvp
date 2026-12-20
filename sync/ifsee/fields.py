@@ -13,9 +13,13 @@ def props(item):
     if item.get("hostKey"):
         audit["HostKey"] = item["hostKey"]
     yield "IFSee_Identity", audit
+    typed = item.get("mappingVersion") == 2
+    if typed:
+        from .mapping import common_fields
+        allowed = common_fields(item["ifcClass"])
     common, extra = {}, {}
     for k, value in sorted(item["properties"].items()):
-        if item["ifcClass"] in COMMON and (
+        if (k in allowed if typed else item["ifcClass"] in COMMON) and (
             (k in ("IsExternal", "LoadBearing") and type(value) is bool) or
             (k in ("Reference", "FireRating") and isinstance(value, str) and len(value) <= 255)
         ):
@@ -28,7 +32,10 @@ def props(item):
         yield "IFSee_Revit", extra
 
 
-def value_type(v):
+def value_type(v, group=None, key=None, item=None):
+    if (key == "Reference" and group and group.startswith("Pset_")
+            and item and item.get("mappingVersion") == 2):
+        return "IfcIdentifier"
     if isinstance(v, bool):
         return "IfcBoolean"
     if isinstance(v, float):

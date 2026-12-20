@@ -1,6 +1,8 @@
 // IFSee dashboard. Everything comes from the local service, including the viewer.
 const $ = id => document.getElementById('if-' + id);
 const icons = {
+  moon: '<path d="M20.7 13.7A9 9 0 0 1 10.3 3.3a9 9 0 1 0 10.4 10.4Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/>',
   layers: '<path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
@@ -21,6 +23,31 @@ const icons = {
 };
 const icon = key => `<svg class="if-ico${key === 'spinner' ? ' if-spin' : ''}" aria-hidden="true" viewBox="0 0 24 24">${icons[key]}</svg>`;
 for (const node of document.querySelectorAll('[data-icon]')) node.outerHTML = icon(node.dataset.icon);
+const darkMedia = matchMedia('(prefers-color-scheme: dark)');
+const themeKey = 'ifsee.theme';
+let preferred;
+try { preferred = localStorage.getItem(themeKey); } catch { /* Local files may disallow storage. */ }
+function setTheme(){
+  const dark = preferred === 'dark' || (preferred !== 'light' && darkMedia.matches);
+  const theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#192530' : '#067d74';
+  const toggle = $('theme');
+  toggle.setAttribute('aria-pressed', String(dark));
+  toggle.title = dark ? 'Passa al tema chiaro' : 'Passa al tema scuro';
+  toggle.innerHTML = icon(dark ? 'sun' : 'moon');
+  window.dispatchEvent(new CustomEvent('ifsee-theme',{detail:theme}));
+}
+$('theme').onclick = () => {
+  preferred = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem(themeKey,preferred); } catch { /* Keep the session choice. */ }
+  setTheme();
+};
+darkMedia.addEventListener('change',setTheme);
+window.addEventListener('storage', event => {
+  if (event.key === themeKey){ preferred = event.newValue; setTheme(); }
+});
+setTheme();
 const esc = text => String(text ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 const num = n => Number(n ?? 0).toLocaleString('it-IT');
@@ -52,11 +79,22 @@ const mode = {
   full:'Completa', incremental:'Incrementale',
   reused:'Versione invariata', rebuilt:'Ricostruzione di sicurezza'
 };
+const ifcLabels = {
+  queued:'IFC in coda', building:'IFC in preparazione', ready:'IFC pronto',
+  failed:'Errore IFC', unknown:'Stato IFC sconosciuto'
+};
+// Only legacy records omit the status. An unexpected new status cannot unlock a download.
+const ifcState = r => r.ifcStatus === undefined ? 'ready' :
+  (typeof r.ifcStatus === 'string' && Object.hasOwn(ifcLabels,r.ifcStatus) ? r.ifcStatus : 'unknown');
+function ifcBadge(r){
+  const state = ifcState(r);
+  return `<span class="if-state ${state}">${ifcLabels[state]}${r.ifcStatus === 'ready' ? ' · 100%' : ''}</span>`;
+}
 const endpoint = (r, name) => '/api/exports/' + encodeURIComponent(r.id) + '/' + name;
 let items = [], errors = [], active = [], selectedId, modelId = '', activeAt = 0;
 let pendingPoll = false, timer, lastData = '', toastTimer;
 let preview = null, previewRequest = null;
-const downloads = new Map();
+const downloads = new Map(), retrying = new Set();
 const current = () => items.find(r => r.id === selectedId);
 const filtered = () => modelId ? items.filter(r => r.modelId === modelId) : items;
 
@@ -110,7 +148,8 @@ function list(){
       ${r.workshared ? '<span title="Worksharing" aria-label="Worksharing">'+icon('people')+'</span>' : ''}
       ${links(r).length ? '<span title="Link Revit" aria-label="Con collegamenti">'+icon('links')+'</span>' : ''}
       ${partial(r) ? '<span class="if-warn-dot" title="Modello con avvisi" aria-label="Con avvisi">'+icon('warning')+'</span>' : ''}
-      <span class="if-timing" title="Revit → DB">${icon('timer')}${sec(r.seconds)}</span></span>
+      <span class="if-timing" title="${r.ifcStatus ? 'Tempo fino all’anteprima' : 'Revit → DB'}">${icon('timer')}${sec(r.seconds)}</span></span>
+      ${ifcBadge(r)}
     </button>`;
   }).join('');
   $('list').innerHTML = html || '<p class="if-placeholder">Nessuna versione esportata.</p>';
@@ -134,6 +173,17 @@ function jobCard(card, job){
   const known = hasDone && Number.isSafeInteger(total) && total > 0 && done <= total;
   const name = card.querySelector('strong');
   name.textContent = name.title = job.name || '';
+  const overall = card.querySelector('.if-overall');
+  overall.hidden = !Number.isFinite(job.overallPercent);
+  if (!overall.hidden){
+    const percent = Math.max(0,Math.min(99,Math.floor(job.overallPercent)));
+    const gauge = overall.querySelector('b');
+    gauge.textContent = percent + '%';
+    gauge.setAttribute('aria-valuenow',percent);
+    gauge.setAttribute('aria-valuetext',percent + '% circa, ' + (100-percent) + '% da completare');
+    gauge.style.setProperty('--progress',percent + '%');
+    overall.querySelector('small').textContent = (100-percent) + '% da completare (stima)';
+  }
   const label = card.querySelector('.if-stage span');
   if (label.textContent !== phase) label.textContent = phase;
   card.querySelector('.if-stage b').textContent = known ? Math.floor(100 * done / total) + '%' : '';
@@ -270,12 +320,15 @@ async function showPreview(r){
   const host = document.getElementById('viewer');
   host.innerHTML = '<div class="if-view-message">'+icon('spinner')+'Caricamento anteprima…</div>';
   try {
-    const [{createViewer}, data] = await Promise.all([
+    const binary = r.binaryPreview === true && location.protocol !== 'file:';
+    const [viewer, response] = await Promise.all([
       import('./viewer.js'),
-      fetchOK(endpoint(r,'preview'),{signal:controller.signal}).then(res => res.json())
+      fetchOK(endpoint(r, binary ? 'preview.bin' : 'preview'),{signal:controller.signal})
     ]);
     if (controller.signal.aborted) return;
-    preview = createViewer(host, data);
+    const data = binary ? await viewer.loadBinaryPreview(response) : await response.json();
+    if (controller.signal.aborted) return;
+    preview = viewer.createViewer(host, data);
   } catch (e) {
     if (controller.signal.aborted) return;
     host.innerHTML = `<div class="if-view-message">${icon('warning')}<b>Anteprima non disponibile</b>
@@ -300,7 +353,7 @@ function select(r){
   $('meta').innerHTML = `<span class="if-version">${revision(r)}</span>
     <time>${dateTime(r.createdAt)}</time>
     <span class="if-dot"></span><span class="if-tag">${r.workshared ? icon('people')+'Worksharing' : icon('file')+'Non condiviso'}</span>
-    ${r.demo ? '<span class="if-demo">Demo</span>' : ''}`;
+    ${ifcBadge(r)}${r.demo ? '<span class="if-demo">Demo</span>' : ''}`;
   $('name').textContent = r.name;
   $('name').title = r.name;
   document.title = `${r.name} · ${revision(r)} · IFSee`;
@@ -308,14 +361,27 @@ function select(r){
   $('score').className = q.total ? (q.failed ? 'gaps' : 'good') : '';
   $('score').textContent = q.total ? num(q.percent)+'%' : '—';
   $('check').title = q.total ? `Completezza IFC · ${num(q.passed)} di ${num(q.total)} campi compilati` : 'Completezza IFC';
-  $('warning').hidden = !partial(r);
-  if (partial(r)){
-    $('warning').innerHTML = icon('warning') +
-      (links(r).length > loaded(r) ? 'Esportazione parziale. Alcuni link Revit non sono caricati.' : 'Controlla gli avvisi prima di utilizzare questa versione.') + icon('right');
+  const notices = [];
+  if (partial(r)) notices.push(links(r).length > loaded(r) ?
+    'Esportazione parziale. Alcuni link Revit non sono caricati.' : 'Controlla gli avvisi di questa versione.');
+  if (r.mappingReview) notices.push('Classificazione IFC da verificare per ' + num(r.mappingReview) +
+    (r.mappingReview === 1 ? ' elemento.' : ' elementi.'));
+  $('warning').hidden = !notices.length;
+  if (notices.length) $('warning').innerHTML = icon('warning') + '<span>'+notices.join(' ')+'</span>' + icon('right');
+  const state = ifcState(r);
+  $('build-error').hidden = state !== 'failed';
+  $('build-reason').textContent = state === 'failed' ? (r.ifcError || 'Anteprima e Screener restano disponibili.') : '';
+  $('retry').disabled = retrying.has(r.id);
+  const ifcTime = r.ifcStatus ? r.ifcBuildSeconds : r.ifcSeconds;
+  let ifcValue = {queued:'In coda', building:'In corso', failed:'Errore'}[state] || '—';
+  if (state === 'ready'){
+    if (ifcTime != null) ifcValue = duration(ifcTime)+' <small>s</small>';
+    else ifcValue = r.ifcStatus ? 'Pronto' : 'Su richiesta';
   }
   $('metrics').innerHTML =
-    metric('timer','Revit → DB', duration(r.seconds)+' <small>s</small>') +
-    metric('file','Pubblicazione IFC', r.ifcSeconds == null ? 'Su richiesta' : duration(r.ifcSeconds)+' <small>s</small>',r.ifcSeconds == null) +
+    metric('timer',r.ifcStatus ? 'Revit → Anteprima' : 'Revit → DB', duration(r.seconds)+' <small>s</small>') +
+    metric('file',r.ifcStatus ? 'Preparazione IFC' : 'Pubblicazione IFC', ifcValue,
+      state !== 'ready' || ifcTime == null) +
     metric('box','Elementi', num(r.count)) +
     metric('links','Link caricati',links(r).length ? num(loaded(r))+' <small>/ '+num(links(r).length)+'</small>' : '0');
   $('changes').innerHTML = [['added','Nuovi'],['modified','Modificati'],['removed','Esclusi'],['unchanged','Invariati']]
@@ -331,6 +397,31 @@ function modal(title, html){
 }
 const rows = entries => '<dl>' + entries.map(([key,v]) =>
   `<div><dt>${esc(key)}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>';
+async function showMapping(r, panel){
+  try {
+    const {mapping} = await (await fetchOK(endpoint(r,'quality'))).json();
+    if (!panel.isConnected) return;
+    const reasons = {bridge:'Da Revit', category:'Da categoria', proxy:'Proxy',
+      conflict:'Conflitto', broad:'Categoria generica'};
+    const review = c => ['conflict','proxy','broad'].includes(c.reason);
+    const categories = mapping.categories.slice().sort((a,b) => Number(review(b))-Number(review(a)));
+    panel.innerHTML = `<details ${mapping.review ? 'open' : ''}>
+      <summary>Categorie Revit → IFC · ${num(mapping.review)} da verificare</summary>
+      ${mapping.review ? '<p>Controlla gli elementi proxy, le categorie generiche e i conflitti. Se la categoria suggerisce una classe diversa, IFSee conserva quella del comando Revit.</p>' : ''}
+      <dl>${categories.map(c => `<div><dt>${esc(c.category)}
+        <small class="${review(c) ? 'if-review' : ''}">${esc(reasons[c.reason])}</small></dt>
+        <dd>${esc(c.ifcClass)}<small>${num(c.count)}</small></dd></div>`).join('')}</dl>
+      </details>
+      <details><summary>Parametri principali</summary>
+      <p>Elementi con un valore su ${num(r.count)} acquisiti e gruppi di proprietà IFC di destinazione. Alcuni parametri si applicano solo a determinate categorie.</p>
+      <dl>${mapping.fields.map(f => `<div><dt>${esc(f.name)}</dt>
+        <dd>${num(f.count)} / ${num(r.count)}<small>${f.groups.length ?
+          esc(f.groups.join(' · ')) : 'Non acquisito'}</small></dd></div>`).join('')}</dl>
+      </details>`;
+  } catch {
+    if (panel.isConnected) panel.textContent = 'Riepilogo della classificazione IFC non disponibile.';
+  }
+}
 function details(){
   const r = current();
   if (!r) return;
@@ -338,8 +429,12 @@ function details(){
   modal('Dettagli · ' + revision(r),
     `<h3>${esc(r.name)}</h3>
      ${r.warnings?.length ? '<ul class="if-notes">'+r.warnings.map(msg => '<li>'+esc(msg)+'</li>').join('')+'</ul>' : ''}
-     ${rows([['Inizio',dateTime(r.startedAt)],['Completamento',dateTime(r.createdAt)],
-       ...(r.mode ? [['Scrittura RocksDB',mode[r.mode] || r.mode]] : []),
+     ${r.mappingReview != null ? '<section id="if-mapping-report" aria-live="polite">Lettura categorie e parametri…</section>' : ''}
+     ${rows([['Inizio',dateTime(r.startedAt)],[r.ifcStatus ? 'Anteprima disponibile' : 'Completamento',dateTime(r.createdAt)],
+       ['Stato IFC',ifcLabels[ifcState(r)]],
+       ...(r.mode ? [['Preparazione del modello',mode[r.mode] || r.mode]] : []),
+       ...(r.geometryWritten != null ? [['Mesh scritte in IFC',num(r.geometryWritten)]] : []),
+       ...(r.cachedRows != null ? [['Righe Revit riutilizzate',num(r.cachedRows)]] : []),
        ...(r.revitVersion ? [['Revit',r.revitVersion]] : []),
        ['Worksharing',r.detached?'Scollegato dal centrale':r.workshared?'Attivo':'Non attivo'],
        ...(r.unsaved != null ? [['Modifiche non salvate',r.unsaved?'Sì':'No']] : []),
@@ -347,17 +442,25 @@ function details(){
        ['Identificativo modello',r.modelId]])}
      <h3>Durata e dimensioni</h3>
      ${rows([['Acquisizione Revit',sec(r.captureSeconds)],['Scrittura nel database',sec(r.dbSeconds)],
-         ['Totale Revit → DB',sec(r.seconds)],['Pubblicazione IFC',r.ifcSeconds == null ? 'Su richiesta' : sec(r.ifcSeconds)],
+         [r.ifcStatus ? 'Revit → Anteprima' : 'Totale Revit → DB',sec(r.seconds)],
+         ...(r.ifcStatus ? [['Preparazione IFC',sec(r.ifcBuildSeconds)]] : []),
+         ['Pubblicazione STEP',r.ifcSeconds == null ? 'Su richiesta' : sec(r.ifcSeconds)],
          ['Dimensione IFC',size(r.ifcBytes)]])}
      <p>${r.demo ? 'La demo usa dati sintetici e non misura il lavoro in Revit. ' : ''}La pubblicazione avviene al primo download della versione e ha un tempo separato.</p>
      ${Array.isArray(r.stages) && r.stages.length ? '<h3>Tempi per fase dopo Revit</h3>' +
        rows(r.stages.map(s => [s.phase,sec(s.seconds)])) : ''}
+     ${Array.isArray(r.ifcStages) && r.ifcStages.length ? '<h3>Preparazione IFC in background</h3>' +
+       rows(r.ifcStages.map(s => [s.phase,sec(s.seconds)])) : ''}
      <h3>Link Revit · ${num(loaded(r))} / ${num(pk.length)}</h3>
      ${pk.length ? rows(pk.map((link,i) => [`${i+1}. ${link.name || link.key}`, link.loaded ?
         (link.workshared ? 'Caricato · Condiviso' : 'Caricato') : 'Non caricato'])) : '<p>Nessun modello collegato.</p>'}
      <h3>Variazioni rispetto alla versione precedente</h3>
      ${rows([['Nuovi',num(r.added)],['Modificati',num(r.modified)],['Esclusi',num(r.removed)],['Invariati',num(r.unchanged)]])}
+     ${r.geometryChanged != null ? '<h3>Elementi modificati per tipo di intervento</h3>' +
+       rows([['Geometria',num(r.geometryChanged)],['Dati',num(r.dataChanged)],['Posizione',num(r.placementChanged)]]) +
+       '<p>Un elemento può comparire in più righe.</p>' : ''}
      <p>Gli elementi esclusi non sono più presenti nell’esportazione. Possono appartenere a link o workset non caricati.</p>`);
+  if (r.mappingReview != null) showMapping(r, $('mapping-report'));
 }
 function guide(){
   modal('Come sincronizzare',
@@ -365,25 +468,49 @@ function guide(){
     <li>Apri il progetto in Revit e carica i workset e i modelli collegati da includere.</li>
     <li>Per includere le ultime modifiche del team in un modello condiviso, ricarica le ultime modifiche dal centrale.</li>
     <li>In Revit scegli <b>Add-Ins → External Tools → IFSee Sync</b>.</li>
-    <li>Attendi la nuova versione in Cronologia. Controlla i dati con <b>Screener</b>, poi seleziona <b>Scarica IFC</b>.</li></ol>
+    <li>Apri la nuova versione in Cronologia. Puoi esplorare l’anteprima e usare <b>Screener</b> mentre IFSee prepara l’IFC.</li></ol>
+    <h3>Quando posso scaricare l’IFC?</h3>
+    <p>Ogni versione mostra il proprio stato. Dopo la coda e la preparazione, <b>IFC pronto</b> abilita il download. Se compare un errore seleziona <b>Riprova IFC</b> sulla versione interessata. L’anteprima rimane disponibile.</p>
     <h3>Quale versione viene salvata?</h3>
     <p>IFSee legge il modello aperto e i link caricati, senza scrivere sul centrale. Ogni sincronizzazione completata crea una versione distinta in RocksDB sul computer locale.</p>
     <p>Usa il registro di lavoro su <a href="http://127.0.0.1:8741/">127.0.0.1:8741</a>. La demo mostra un modello di esempio in un archivio separato.</p>
     <h3>Come leggere l’avanzamento</h3>
-    <p>La barra e gli elementi rimanenti si riferiscono alla fase in corso. Il conteggio riparte a ogni fase, per esempio quando inizia la verifica. Se il totale è ancora sconosciuto, la barra resta senza percentuale.</p>
-    <p>Il tempo Revit → DB include l’acquisizione e il salvataggio. La generazione del file IFC viene misurata separatamente.</p>`);
+    <p>Il cerchio stima l’avanzamento dell’intera conversione IFC. Il tempo dipende anche dalla complessità delle geometrie. La barra e gli elementi rimanenti si riferiscono alla fase in corso. Il conteggio riparte a ogni fase, per esempio quando inizia la verifica. Se il totale è ancora sconosciuto, la barra resta senza percentuale.</p>
+    <p>Per le nuove versioni, Revit → Anteprima include l’acquisizione e il salvataggio del catalogo. In <b>Dettagli</b> trovi anche i tempi di preparazione IFC e di pubblicazione del file STEP.</p>`);
 }
 function updateDownload(){
   const busy = downloads.has(selectedId);
   const button = $('download');
-  button.disabled = busy;
+  const r = current();
+  const ready = r && ifcState(r) === 'ready';
+  button.disabled = busy || !ready;
+  button.classList.toggle('if-busy',busy);
   button.innerHTML = icon(busy ? 'spinner' : 'download') + '<span>Scarica IFC</span>';
-  button.title = busy ? 'Pubblicazione in corso' : 'Scarica questo modello in formato IFC';
+  button.title = busy ? 'Pubblicazione in corso' : ready ? 'Scarica questo modello in formato IFC' :
+    r ? ifcLabels[ifcState(r)] : 'Nessuna versione selezionata';
   tick();
+}
+async function retryIfc(){
+  const r = current();
+  if (!r || ifcState(r) !== 'failed' || retrying.has(r.id)) return;
+  retrying.add(r.id);
+  $('retry').disabled = true;
+  try {
+    await fetchOK(endpoint(r,'retry'),{
+      method:'POST', mode:'same-origin', headers:{'X-IFSee-Retry':'1'}
+    });
+    notify('Preparazione IFC richiesta · '+revision(r));
+  } catch (error){
+    notify('Nuovo tentativo non riuscito. '+error.message,true);
+  } finally {
+    retrying.delete(r.id);
+    if (current()?.id === r.id) $('retry').disabled = false;
+    poll();
+  }
 }
 async function download(){
   const r = current();
-  if (!r || downloads.has(r.id)) return;
+  if (!r || ifcState(r) !== 'ready' || downloads.has(r.id)) return;
   downloads.set(r.id,performance.now());
   updateDownload();
   try {
@@ -450,6 +577,7 @@ $('errors').onclick = event => {
 };
 $('refresh').onclick = () => poll(true);
 $('download').onclick = download;
+$('retry').onclick = retryIfc;
 $('details').onclick = $('warning').onclick = $('metrics').onclick = details;
 $('close').onclick = () => $('dialog').close();
 $('dialog').onclick = e => { if (e.target === $('dialog')) $('dialog').close(); };
