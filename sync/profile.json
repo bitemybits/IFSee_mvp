@@ -1,0 +1,11 @@
+{
+  "name": "IFSee · Informazioni di base",
+  "rules": [
+    {"id":"name","label":"Nome elemento","field":"name","classes":[]},
+    {"id":"type","label":"Tipo Revit","field":"type","classes":[]},
+    {"id":"level","label":"Livello","field":"level","classes":[]},
+    {"id":"reference","label":"Riferimento","field":"properties.Reference","classes":[]},
+    {"id":"fire","label":"Resistenza al fuoco","field":"properties.FireRating","classes":["IfcDoor","IfcWall"]},
+    {"id":"bearing","label":"Funzione portante","field":"properties.LoadBearing","classes":["IfcWall"]}
+  ]
+}

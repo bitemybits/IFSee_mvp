@@ -1,0 +1,68 @@
+.ifv, .ifv * {box-sizing:border-box}
+.ifv{--ink:#172a37;--teal:#067d74;--border:#d3dfe4;--glass:#ffffffef;--float:0 2px 6px #324a5c0b,0 6px 18px #324a5c0b;position:relative;width:100%;height:100%;min-height:235px;overflow:hidden;container-type:inline-size;isolation:isolate;background:#ebf1f4;color:var(--ink);font:12px/1.4 Inter,-apple-system,system-ui,"Segoe UI",sans-serif}
+.ifv.ifv-wide,.ifv:fullscreen{position:fixed;inset:0;height:100dvh;width:100vw;z-index:10000}
+.ifv [hidden]{display:none!important}
+.ifv canvas{display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:grab;outline-offset:-3px}
+.ifv canvas:active{cursor:grabbing}
+.ifv button{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:32px;height:32px;padding:0;cursor:pointer;border:0;background:transparent;color:#455d6c;line-height:1;font-family:inherit;font-size:12px;font-weight:600;border-radius:6px;transition:color .15s,background .15s}
+.ifv button:hover{color:var(--ink);background:#edf2f5}
+.ifv button:focus-visible,.ifv input:focus-visible{outline:2px solid var(--teal)}
+.ifv button[aria-pressed=true]{color:#056e68;background:#daf3ee}
+.ifv button svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.ifv-tools,.ifv-section,.ifv-question,.ifv-help,.ifv-info{position:absolute;border:1px solid var(--border);border-radius:10px;background:var(--glass);box-shadow:var(--float)}
+.ifv-tools,.ifv-question,.ifv-section{display:flex;gap:2px;padding:4px;align-items:center}
+.ifv-tools{left:14px;top:14px}
+.ifv-tools button[data-act=expand]{margin-left:6px;position:relative}
+.ifv-tools button[data-act=expand]:before{position:absolute;content:"";left:-5px;height:18px;border-left:1px solid var(--border)}
+.ifv-question{right:14px;bottom:14px;padding:1px}
+.ifv-help{right:14px;bottom:56px;width:min(250px,calc(100% - 28px));padding:12px 14px;font-size:12px;line-height:1.6}
+.ifv-axes{position:absolute;top:10px;right:12px;width:62px;height:62px;pointer-events:none}
+.ifv-axes text{font:700 10px/1 Inter,system-ui,sans-serif;dominant-baseline:central;text-anchor:middle}
+.ifv-scale{position:absolute;left:18px;bottom:20px;border-bottom:1.5px solid #5a7583;text-align:center;white-space:nowrap;color:#3f5968;font-size:10px;font-weight:600;padding-bottom:5px;pointer-events:none;text-shadow:0 0 3px white}
+.ifv-scale:before,.ifv-scale:after{position:absolute;content:"";height:5px;bottom:0;left:0;border-left:1.5px solid #5a7583}
+.ifv-scale:after{left:auto;right:0}
+.ifv-section{left:50%;transform:translateX(-50%);bottom:13px;width:min(394px,calc(100% - 28px))}
+.ifv-section input{flex:1;min-width:35px;margin:0 6px;accent-color:var(--teal);cursor:pointer}
+.ifv-section output{color:var(--ink);font-size:11px;font-weight:600;min-width:47px;text-align:center;font-variant-numeric:tabular-nums}
+.ifv-info{top:14px;right:14px;width:min(226px,calc(100% - 28px));max-height:calc(100% - 80px);display:flex;flex-direction:column;padding:14px;text-align:left;overflow-wrap:anywhere}
+.ifv-info strong{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;min-height:1.4em;margin-right:20px;font-size:13px}
+.ifv-info p{margin:3px 0 9px;color:#55717b;font-size:11px}
+.ifv-info dl{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 1 auto;min-height:39px;margin:0 0 10px;border-top:1px solid #dde6ea}
+.ifv-info dt{margin:7px 0 1px;color:#58707e;font-size:10px}
+.ifv-info dd{margin:0;font-size:11px}
+.ifv button.ifv-solo{width:100%;color:var(--teal);background:#e2f4f0}
+.ifv button.ifv-solo:hover{background:#c1eae1}
+.ifv button.ifv-cancel{position:absolute;right:6px;top:6px;width:25px;height:25px;font-size:18px;font-weight:400}
+.ifv-message{display:flex;width:100%;height:100%;padding:22px;color:#405968;align-items:center;justify-content:center;text-align:center}
+@container(max-width:590px){
+  .ifv-cut .ifv-question,.ifv-cut .ifv-scale{display:none}
+  .ifv-info{top:63px;max-height:calc(100% - 127px);padding:10px}
+  .ifv-info p{margin-bottom:5px}
+  .ifv-info dl{margin-bottom:5px}
+  .ifv button.ifv-solo{height:28px}
+}
+@container(max-width:356px){
+  .ifv-tools{top:8px;left:8px}
+  .ifv-axes{width:48px;height:48px;right:5px;top:5px}
+  .ifv-section{width:calc(100% - 12px);padding:3px;gap:1px}
+  .ifv-section button{width:26px}
+  .ifv-section output{min-width:36px;font-size:10px}
+  .ifv-section input{margin:0 3px}
+}
+.ifv{position:absolute;inset:0}
+.ifv canvas:focus{outline:none}
+.ifv canvas:focus-visible{outline:2px solid var(--teal)}
+.ifv button.ifv-props{display:none}
+.ifv-info{background:#fffffff7}
+.ifv:has(.ifv-info:not([hidden])) .ifv-axes{display:none}
+@container(max-width:590px){
+  .ifv-info{left:9px;right:9px;top:auto;bottom:10px;width:auto;max-height:calc(100% - 75px);padding:9px 11px}
+  .ifv:has(.ifv-info:not([hidden])) :is(.ifv-scale,.ifv-question){display:none}
+  .ifv-cut .ifv-info{bottom:62px;max-height:calc(100% - 124px)}
+  .ifv-info:not(.is-open) dl{display:none}
+  .ifv-info strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
+  .ifv-info p{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:1px}
+  .ifv-info>div{display:flex;gap:6px}
+  .ifv button.ifv-solo,.ifv button.ifv-props{flex:1 0 0;display:inline-flex;width:auto;height:26px;border-radius:5px;font-size:11px}
+  .ifv button.ifv-props{background:#eff4f7}
+}

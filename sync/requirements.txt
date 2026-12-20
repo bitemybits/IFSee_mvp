@@ -1,0 +1,3 @@
+# Private interpreter for IFSee Sync. The original 0.8 checker remains separate.
+ifcopenshell==0.9.0.post1
+rocksdict==0.3.29

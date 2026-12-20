@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Command">
+    <Text>IFSee Sync</Text>
+    <Assembly>IFSee.Sync.dll</Assembly>
+    <AddInId>C66AA3EC-42C0-4225-8FC3-09443113BDD8</AddInId>
+    <FullClassName>IFSee.Sync.CaptureCommand</FullClassName>
+    <Description>Capture the current model and loaded Revit links in the local IFSee database.</Description>
+    <VendorId>BTWY</VendorId>
+    <VendorDescription>BIMTHISWAY</VendorDescription>
+  </AddIn>
+</RevitAddIns>

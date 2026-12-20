@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+  <OutputType>Exe</OutputType>
+  <TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings>
+  <Nullable>enable</Nullable><LangVersion>12</LangVersion>
+</PropertyGroup>
+<ItemGroup>
+  <Compile Include="../../bridge/Capture.cs" />
+  <Compile Include="../../bridge/CaptureLog.cs" />
+  <Compile Include="../../bridge/Snapshot.cs" />
+  <Compile Include="../../bridge/MeshBuilder.cs" />
+  <Compile Include="../../bridge/ModelInfo.cs" />
+</ItemGroup>
+</Project>

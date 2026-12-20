@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#067d74">
+  <title>IFSee · Esportazioni</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./viewer.css">
+  <link rel="stylesheet" href="./screener.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="if-header">
+    <div class="if-logo">
+      <svg width="36" height="38" viewBox="0 0 36 38" fill="none" aria-hidden="true">
+        <path d="M18 1 34 10.1 18 19.2 2 10.1Z" fill="#09ad9b"/>
+        <path d="M2 13 16.6 21.4V37L2 28.6Z" fill="#067d74"/>
+        <path d="m34 13-14.6 8.4V37L34 28.6Z" fill="#173545"/>
+        <path d="m17.95 6.5 6.3 3.6-6.3 3.6-6.3-3.6Z" fill="#fff"/>
+      </svg>
+      <span>IF<span>See</span></span>
+    </div>
+    <span class="if-area">Esportazioni</span>
+    <div class="if-tools">
+      <div class="if-server" id="if-server" aria-live="polite"><i></i><span>Connessione…</span></div>
+      <button class="if-guide" data-guide aria-label="Come sincronizzare" title="Come sincronizzare">
+        <i data-icon="help"></i><span>Come sincronizzare</span>
+      </button>
+    </div>
+  </header>
+  <div class="if-workspace">
+    <aside id="if-history" class="if-history" aria-label="Cronologia delle esportazioni">
+      <div class="if-asidehead">
+        <div class="if-history-title">
+          <h2>Cronologia</h2><span id="if-count">–</span>
+          <button class="if-iconbtn" id="if-refresh" title="Aggiorna cronologia" aria-label="Aggiorna cronologia"><i data-icon="reload"></i></button>
+          <button class="if-iconbtn" id="if-history-close" aria-label="Chiudi cronologia"><i data-icon="close"></i></button>
+        </div>
+        <label class="if-model-filter"><i data-icon="layers"></i>
+          <select id="if-model" aria-label="Filtra per modello">
+            <option value="">Tutti i modelli</option>
+          </select>
+          <i data-icon="down"></i>
+        </label>
+      </div>
+      <div id="if-history-body">
+        <div id="if-active"></div>
+        <div id="if-errors"></div>
+        <div id="if-list"><p class="if-placeholder">Lettura del registro…</p></div>
+      </div>
+      <div class="if-storage"><i data-icon="database"></i><span>RocksDB</span><span id="if-model-count"></span></div>
+    </aside>
+    <button id="if-shade" aria-label="Chiudi cronologia" tabindex="-1"></button>
+    <main class="if-main">
+      <div class="if-mobilebar">
+        <button id="if-history-open" aria-controls="if-history" aria-expanded="false"><i data-icon="history"></i>Cronologia<i data-icon="down"></i></button>
+        <span id="if-mobile-status"></span>
+      </div>
+      <div id="if-alert" class="if-alert" role="alert" hidden></div>
+      <section id="if-empty" hidden>
+        <div class="if-motif"><i data-icon="box"></i></div>
+        <h1 id="if-empty-title">Prima sincronizzazione</h1>
+        <p id="if-empty-desc">Apri il progetto in Revit e avvia <strong>IFSee Sync</strong>. Le versioni del modello appariranno qui.</p>
+        <button class="if-btn if-primary" data-guide><i data-icon="help"></i>Come sincronizzare</button>
+      </section>
+      <section id="if-selected" hidden>
+        <div class="if-selection-head">
+          <div class="if-title">
+            <div class="if-meta" id="if-meta"></div>
+            <h1 id="if-name"></h1>
+          </div>
+          <div class="if-actions">
+            <button class="if-btn if-secondary" id="if-check"><i data-icon="checklist"></i>Screener<span id="if-score"></span></button>
+            <button class="if-btn if-primary" id="if-download"><i data-icon="download"></i><span>Scarica IFC</span></button>
+          </div>
+        </div>
+        <button id="if-warning" hidden></button>
+        <button id="if-metrics" title="Dettagli dell’esportazione" aria-label="Apri i dettagli dell’esportazione"></button>
+        <div class="if-model-panel">
+          <div id="viewer"></div>
+          <div class="if-changes">
+            <span class="if-changes-label">Variazioni</span>
+            <div id="if-changes"></div>
+            <button class="if-link" id="if-details">Dettagli<i data-icon="right"></i></button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog class="if-dialog" id="if-dialog" aria-labelledby="if-dialog-title">
+    <div class="if-dialog-head">
+      <h2 id="if-dialog-title"></h2>
+      <button id="if-close" class="if-iconbtn" aria-label="Chiudi"><i data-icon="close"></i></button>
+    </div>
+    <div id="if-dialog-content"></div>
+  </dialog>
+  <div class="if-toast" id="if-toast" role="status" hidden></div>
+  <noscript>Per usare IFSee abilita JavaScript nel browser.</noscript>
+</body>
+</html>

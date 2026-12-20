@@ -1,0 +1,3 @@
+-r requirements.txt
+# Used by IfcOpenShell's EXPRESS rule executor in test_actual_demo.
+pytest==9.2.0

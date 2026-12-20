@@ -1,5 +1,15 @@
 # IFSee
 
+## IFSee Sync 0.4.0 preview · Capture Fix2
+
+[Download the offline demo](https://raw.githubusercontent.com/bitemybits/IFSee_mvp/main/demo/IFSee-Demo.html) · [View the demo file](demo/IFSee-Demo.html) · [Sync source and setup](sync/README.md) · [Capture diagnostics](sync/FIX2.md)
+
+Save the HTML file and open it locally in a modern browser. The Italian dashboard includes three synthetic revisions of Padiglione Léman. Try a section cut, locate missing properties with **Screener**, or download a revision as IFC4 and its issues as CSV. The recorded times cover the demo data only.
+
+The separate [Sync preview](sync/) captures Revit geometry and properties, stores version history in RocksDB and generates IFC4 on demand with IfcOpenShell. It reads the available model on every capture and reuses unchanged content in storage. Revit 2025 and 2026 still need live workstation testing.
+
+## Original Revit exporter and SQLite checker
+
 **Export IFC4 from a saved Revit model, then check what landed in the file.** This Windows developer preview runs on one PC. It compares mapped Revit values with the exported IFC in SQLite and checks an optional IDS with IfcTester. It uses no account, database service or telemetry.
 
 > The add-in targets the .NET 8 builds of Revit 2025.0–2025.4 and 2026.0–2026.4. Live Revit export and recovery need workstation testing. Use a disposable standalone project for the first run.
