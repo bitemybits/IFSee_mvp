@@ -1,5 +1,6 @@
 """Local 0.4.1 progress, storage and incremental-update regression tests."""
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -126,6 +127,24 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(fallback["mode"], "rebuilt")
         self.assertIn("retry", [s["stage"] for s in fallback["stages"]])
         self.assertTrue(self.repo.publish(first["id"]).is_file())
+
+    def test_experimental_worker_failure_retries_fresh_cpu_copy_once(self):
+        meta, rows = sample()
+        attempts = []
+        def fail_once(action, target, **kwargs):
+            attempts.append(kwargs["cpu_only"])
+            if len(attempts) == 1:
+                (target/"model.rdb").mkdir()
+                (target/"partial").write_bytes(b"discard")
+                raise RuntimeError("simulated worker exit")
+            self.assertFalse((target/"partial").exists())
+            return native(action, target, **kwargs)
+        with patch.dict(os.environ, IFSEE_IFC_BACKEND="cuda"), patch(
+                "ifsee.store.native", side_effect=fail_once):
+            result = self.repo.ingest(meta, rows)
+        self.assertEqual(attempts, [False, True])
+        self.assertIn("retry", [s["stage"] for s in result["stages"]])
+        self.assertTrue(self.repo.publish(result["id"]).is_file())
 
     def test_catalog_corruption_and_truncated_verification_fail_closed(self):
         meta, rows = sample()

@@ -21,3 +21,7 @@ diagnostics/
 
 /ifsee/ifsee_mesh.dll
 /ifsee/ifsee_mesh.so
+/ifsee/ifsee_convert.dll
+/ifsee/ifsee_convert.so
+/results.json
+/results-latest.json

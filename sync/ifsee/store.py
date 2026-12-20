@@ -28,16 +28,21 @@ from .quality import Screen, MappingAudit, profile, DEFAULT
 APP = Path(__file__).resolve().parent.parent
 
 
-def native(action, target, *args, job):
+def native(action, target, *args, job, cpu_only=False):
     # Drain a single pipe so native diagnostics can never fill a second buffer.
     # The native process still has exclusive access to the writable staging model.
     args = [sys.executable, "-B", "-m", "ifsee.native", action, str(target), *map(str, args)]
     reason = ""
+    env = dict(os.environ, IFSEE_PROGRESS="1")
+    if cpu_only:
+        env["IFSEE_IFC_BACKEND"] = "cpu"
     with subprocess.Popen(args, cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          env=dict(os.environ, IFSEE_PROGRESS="1"),
+                          env=env,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as worker:
         for line in worker.stdout:
-            if not job.child_message(line) and line.strip():
+            if line.startswith(b"IFSEE_BACKEND "):
+                logging.info("%s", line.decode("ascii", "replace").strip())
+            elif not job.child_message(line) and line.strip():
                 reason = line.decode("utf-8", "replace").strip()[:250]
     if worker.returncode:
         raise RuntimeError("IfcOpenShell · " + (reason or f"codice {worker.returncode}"))
@@ -305,6 +310,7 @@ class Repository:
                 mesh_changes = self._patch_plan(refs, old, job)
                 mode = "incremental" if mesh_changes is not None else "rebuilt"
         out = self.stage/uid
+        cpu_only = False
         # The released native engine has unstable removal and inline-value IDs across
         # reopens. A membership change always rebuilds from the deduplicated catalog.
         while True:
@@ -322,8 +328,15 @@ class Repository:
                     incremental=patch, total=len(refs), patchCount=count)))
                 job.report("worker", "Avvio di IfcOpenShell")
                 try:
-                    native("build", out, job=job)
+                    native("build", out, job=job, cpu_only=cpu_only)
                 except RuntimeError as ex:
+                    if (written and not cpu_only and
+                            os.environ.get("IFSEE_IFC_BACKEND") in ("cuda", "cpp")):
+                        # Discard the entire staging copy, including a failed integrity check.
+                        logging.warning("Conversione sperimentale fallita: %s", ex)
+                        job.report("retry", "Nuovo tentativo su CPU")
+                        cpu_only = True
+                        continue
                     if not patch:
                         raise
                     logging.warning("Ricostruzione della copia di lavoro: %s", ex)

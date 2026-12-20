@@ -5,7 +5,7 @@ transaction can be discarded without touching a published revision.
 """
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 import gc
 import json
 from math import isclose
@@ -16,6 +16,7 @@ from functools import cache
 from pathlib import Path
 
 import ifcopenshell as ifc
+from .accelerator import MeshConverter
 from .capture import encode, gid, digest
 from .fields import props, value_type
 
@@ -139,6 +140,8 @@ def coords(shape):
 
 
 def faces(shape):
+    if "ifcIndices" in shape:
+        return triples(shape["ifcIndices"])
     return triples([i+1 for i in shape["indices"]])
 
 
@@ -159,6 +162,10 @@ class MeshInputs:
         self.stream = stream
         self.size = os.fstat(stream.fileno()).st_size if stream is not None else 0
         self.checked = {}
+        self.converter = MeshConverter()
+
+    def close(self):
+        self.converter.close()
 
     def load(self, row, reused=False):
         expected = row["item"]["shape"]
@@ -171,16 +178,18 @@ class MeshInputs:
                     "Intervallo mesh non valido")
             if reused and self.checked.get(expected) == (start, length):
                 return None
-            from .mesh import unpack
             self.stream.seek(start)
             data = self.stream.read(length)
             require(len(data) == length, "Mesh incompleta")
-            shape = unpack(data)
+            shape, converted = self.converter.prepare(data)
         else:
             require("mesh" in row, "Geometria modificata ma assente")
             shape = row["mesh"]
         require(digest(shape) == expected, "Impronta mesh non valida")
         if "meshRef" in row:
+            if converted is not None:
+                del shape["indices"]
+                shape["ifcIndices"] = converted
             self.checked[expected] = (start, length)
         return shape
 
@@ -342,9 +351,9 @@ def build(base):
     done = 0
     maps = {(v["shape"], v.get("color")): v["mapId"] for v in products.values() if v.get("mapId")}
     packed = base/"meshes.bin"
-    with (base/"patch.ndjson").open("rb") as stream, (
-            packed.open("rb") if packed.is_file() else nullcontext(None)) as binary:
-        meshes = MeshInputs(binary)
+    with ((base/"patch.ndjson").open("rb") as stream,
+          (packed.open("rb") if packed.is_file() else nullcontext(None)) as binary,
+          closing(MeshInputs(binary)) as meshes):
         for line in stream:
             row = json.loads(line)
             key = row["item"]["key"]
@@ -373,6 +382,7 @@ def build(base):
     require(len(index["byGuid"])==len(products), "GlobalId duplicati")
     side.write_bytes(encode(index))
     step(len(products), force=True)
+    return meshes.converter.stats
 
 
 def check_axes(placement):
@@ -509,10 +519,15 @@ if __name__ == "__main__":
     action, target, *args = sys.argv[1:]
     folder = Path(target)
     if action == "build":
-        build(folder)
+        start = time.perf_counter()
+        stats = build(folder)
+        built = time.perf_counter()
         progress("reopen", "Riapertura modello IFC")
         gc.collect()
         verify(ifc.open(folder/"model.rdb", readonly=True), folder)
+        if stats["requested"] != "cpu" or os.environ.get("IFSEE_IFC_REPORT") == "1":
+            stats.update(buildSeconds=built - start, verifySeconds=time.perf_counter() - built)
+            print("IFSEE_BACKEND " + json.dumps(stats), flush=True)
     elif action == "publish":
         publish(folder, Path(args[0]))
     else:

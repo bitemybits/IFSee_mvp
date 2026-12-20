@@ -1,5 +1,7 @@
 # IFSee
 
+**CUDA experiment** · [Run the isolated CPU, C++ and CUDA comparison](sync/CUDA.md). This branch keeps CPU conversion as the default. Windows GPU performance still needs measurement.
+
 ## IFSee Sync 0.6.0-preview.1 · Incremental Revit capture
 
 [Offline demo](demo/IFSee-Demo.html) · [Setup and upgrade](sync/README.md) · [Revit bridge](sync/bridge/README.md) · [Test guide](sync/TEST.md)
