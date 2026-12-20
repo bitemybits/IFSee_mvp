@@ -15,23 +15,64 @@ import uuid
 import zlib
 
 from rocksdict import Options, Rdict, WriteBatch, WriteOptions
-from .capture import digest, encode, header, normalize, public, timestamp
+from .capture import encode, header, normalize, public, timestamp
+from .fields import props, value_type
+from .progress import Job
 from .quality import Screen, profile, DEFAULT
 
 APP = Path(__file__).resolve().parent.parent
 
 
-def native(action, target, *args):
-    # Confine the native adapter to a separate process. The read-only server never
-    # opens a writable native IFC DB, even when an external conversion fails.
-    result = subprocess.run(
-        [sys.executable, "-m", "ifsee.native", action, str(target), *map(str,args)],
-        cwd=APP, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if result.returncode:
-        detail = result.stderr.decode("utf-8", "replace").strip().splitlines()
-        reason = (detail[-1][:250] if detail else f"codice {result.returncode}")
-        raise RuntimeError("IfcOpenShell · " + reason)
+def native(action, target, *args, job):
+    # Drain a single pipe so native diagnostics can never fill a second buffer.
+    # The native process still has exclusive access to the writable staging model.
+    args = [sys.executable, "-B", "-m", "ifsee.native", action, str(target), *map(str, args)]
+    reason = ""
+    with subprocess.Popen(args, cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          env=dict(os.environ, IFSEE_PROGRESS="1"),
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as worker:
+        for line in worker.stdout:
+            if not job.child_message(line) and line.strip():
+                reason = line.decode("utf-8", "replace").strip()[:250]
+    if worker.returncode:
+        raise RuntimeError("IfcOpenShell · " + (reason or f"codice {worker.returncode}"))
+
+
+class BlobBatch:
+    """Only immutable content. Manifest and version commits remain separate and synchronous."""
+
+    MAX_KEYS = 512
+    MAX_BYTES = 4 * 1024 * 1024
+
+    def __init__(self, db):
+        self.db = db
+        self.batch = WriteBatch(raw_mode=True)
+        self.pending = set()
+
+    def add(self, key, payload):
+        key = key.encode()
+        if key in self.pending or key in self.db:
+            return
+        compressed = zlib.compress(payload, 2)
+        if self.batch.size_in_bytes() + len(compressed) > self.MAX_BYTES:
+            self.flush()
+        self.batch.put(key, compressed)
+        self.pending.add(key)
+        if len(self.pending) >= self.MAX_KEYS or self.batch.size_in_bytes() >= self.MAX_BYTES:
+            self.flush()
+
+    def flush(self):
+        if self.pending:
+            self.db.write(self.batch)
+            self.batch = WriteBatch(raw_mode=True)
+            self.pending.clear()
+
+
+def structure(item):
+    """Match the native adapter's patch restrictions without opening a writable model."""
+    return (item["ifcClass"], item["level"], item.get("color"),
+            {(group, key): value_type(v) for group, values in props(item)
+             for key, v in values.items()})
 
 
 def sha(path):
@@ -74,16 +115,19 @@ class Repository:
             batch.put(name.encode(), zlib.compress(encode(entry), 2))
         self.db.write(batch, self.sync_write)
 
-    def _blob(self, key, data):
-        k = key.encode()
-        if k not in self.db:
-            self.db[k] = zlib.compress(encode(data), 2)
+    def _content(self, prefix, digest):
+        raw = self.db.get((prefix + digest).encode())
+        if raw is None:
+            raise ValueError("Contenuto mancante nel catalogo")
+        data = zlib.decompress(raw)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("Contenuto danneggiato nel catalogo")
+        return data
 
     def summary(self):
         with self.lock:
             return {"exports":[self.get(uid) for uid in self.ids],
-                    "active":[dict(name=n, phase=p, elapsed=round(time.monotonic()-t,3))
-                              for n,p,t in self.active.values()], "errors":self.errors.copy()}
+                    "active":[job.snapshot() for job in self.active.values()], "errors":self.errors.copy()}
 
     def failure(self, name, message):
         with self.lock:
@@ -114,13 +158,58 @@ class Repository:
         for item in self._rows(refs):
             yield public(item, self._read("geometry/"+item["shape"]))
 
-    def _sync_model(self, meta, refs, old, prev, uid, levels):
+    def _patch_plan(self, refs, old, job):
+        # Only compare changed metadata. Avoid a potentially large copy when a
+        # property type, set, class, level or colour already requires a rebuild.
+        changed = [k for k, ref in refs.items() if old[k] != ref]
+        job.report("preflight", "Controllo modifiche", total=len(changed))
+        mesh_changes = set()
+        for i, key in enumerate(changed):
+            item = json.loads(self._content("item/", refs[key]))
+            job.before(i, item)
+            previous = self._read("item/"+old[key])
+            if (previous is None or previous.get("key") != key or item["key"] != key
+                    or structure(previous) != structure(item)):
+                job.report("preflight", "Ricostruzione necessaria", i+1, len(changed))
+                return None
+            if item["shape"] != previous["shape"]:
+                mesh_changes.add(key)
+        job.finish_pass(len(changed))
+        return mesh_changes
+
+    def _stage_rows(self, out, refs, old, patch, mesh_changes, job):
+        job.report("staging", "Preparazione dati IFC", total=len(refs))
+        count = 0
+        with (out/"patch.ndjson").open("wb") as changes, (out/"verify.ndjson").open("wb") as check:
+            for i, (key, ref) in enumerate(refs.items()):
+                # The catalog already holds canonical JSON. Reuse those bytes rather
+                # than materialising and formatting millions of floats a second time.
+                encoded = self._content("item/", ref)
+                row = json.loads(encoded)
+                if row["key"] != key:
+                    raise ValueError("Indice danneggiato")
+                job.before(i, row)
+                check.write(encoded + b"\n")
+                if patch and ref == old[key]:
+                    continue
+                changes.write(b'{"item":' + encoded)
+                if not patch or key in mesh_changes:
+                    changes.write(b',"mesh":')
+                    changes.write(self._content("geometry/", row["shape"]))
+                changes.write(b'}\n')
+                count += 1
+        job.finish_pass(len(refs))
+        return count
+
+    def _sync_model(self, meta, refs, old, prev, uid, levels, job):
         mode = "full"
+        mesh_changes = None
         if prev and prev["name"] == meta["name"]:
             if refs == old:
                 return prev["snapshot"], "reused"
             if old.keys() == refs.keys():
-                mode = "incremental"
+                mesh_changes = self._patch_plan(refs, old, job)
+                mode = "incremental" if mesh_changes is not None else "rebuilt"
         out = self.stage/uid
         # The released native engine has unstable removal and inline-value IDs across
         # reopens. A membership change always rebuilds from the deduplicated catalog.
@@ -129,23 +218,22 @@ class Repository:
             out.mkdir()
             try:
                 if patch:
+                    job.report("copy", "Copia della versione precedente")
                     former = self.models/prev["snapshot"]
                     shutil.copytree(former/"model.rdb", out/"model.rdb")
                     shutil.copyfile(former/"index.json", out/"index.json")
-                (out/"request.json").write_bytes(encode(dict(modelId=meta["modelId"], name=meta["name"],
-                                                        levels=sorted(levels),incremental=patch)))
-                with (out/"patch.ndjson").open("wb") as changes, (out/"verify.ndjson").open("wb") as check:
-                    for row in self._rows(refs):
-                        check.write(encode(row)+b"\n")
-                        key = row["key"]
-                        if not patch or refs[key] != old.get(key):
-                            changes.write(encode(dict(item=row, mesh=self._read("geometry/"+row["shape"])))+b"\n")
+                count = self._stage_rows(out, refs, old, patch, mesh_changes, job)
+                (out/"request.json").write_bytes(encode(dict(
+                    modelId=meta["modelId"], name=meta["name"], levels=sorted(levels),
+                    incremental=patch, total=len(refs), patchCount=count)))
+                job.report("worker", "Avvio di IfcOpenShell")
                 try:
-                    native("build", out)
+                    native("build", out, job=job)
                 except RuntimeError as ex:
                     if not patch:
                         raise
                     logging.warning("Ricostruzione della copia di lavoro: %s", ex)
+                    job.report("retry", "Ricostruzione di sicurezza")
                     mode = "rebuilt"
                     continue
                 for name in ("patch.ndjson", "request.json", "verify.ndjson"):
@@ -169,10 +257,11 @@ class Repository:
         with self.writer:
             if self._read("export/"+uid):
                 return self.get(uid)
-            start = time.monotonic()
             links = header(meta)
+            job = Job(meta["name"], meta["captureSeconds"])
+            job.report("count", "Conteggio elementi")
             with self.lock:
-                self.active["ingest"] = (meta["name"], "Revit → RocksDB", start - meta["captureSeconds"])
+                self.active["ingest"] = job
             try:
                 checks = Screen(profile(self.rules if self.rules.is_file() else DEFAULT))
                 model_id = meta["modelId"]
@@ -182,8 +271,12 @@ class Repository:
                 refs = {}
                 levels = set()
                 identities = set()
-                for raw in elements:
-                    item, shape = normalize(raw, model_id, links)
+                total = len(elements) if hasattr(elements, "__len__") else None
+                job.report("catalog", "Geometrie e proprietà in RocksDB", total=total)
+                blobs = BlobBatch(self.db)
+                for i, raw in enumerate(elements):
+                    job.before(i, raw)
+                    item, shape = normalize(raw, model_id, links, encoded=True)
                     key = item["key"]
                     occurrence = (item["source"], item["uid"])
                     if key in refs or occurrence in identities:
@@ -191,15 +284,20 @@ class Repository:
                     identities.add(occurrence)
                     levels.add(item["level"])
                     checks.inspect(item)
-                    refs[key] = digest(item)
-                    self._blob("geometry/"+item["shape"], shape)
-                    self._blob("item/"+refs[key], item)
+                    data = encode(item)
+                    refs[key] = hashlib.sha256(data).hexdigest()
+                    blobs.add("geometry/"+item["shape"], shape)
+                    blobs.add("item/"+refs[key], data)
+                    del raw, shape
+                blobs.flush()
+                job.finish_pass(len(refs))
                 if not refs:
                     raise ValueError("Nessuna geometria da esportare")
                 added = len(refs.keys()-before.keys())
                 removed = len(before.keys()-refs.keys())
                 unchanged = sum(before.get(k)==v for k,v in refs.items())
-                snapshot, mode = self._sync_model(meta, refs, before, prev, uid, levels)
+                snapshot, mode = self._sync_model(meta, refs, before, prev, uid, levels, job)
+                job.report("commit", "Salvataggio della versione")
                 version = prev["version"]+1 if prev else 1
                 warnings = list(meta["warnings"])
                 missing = sum(not l["loaded"] for l in meta["links"])
@@ -217,8 +315,8 @@ class Repository:
                 self._write(**{"manifest/"+uid:refs, "quality/"+uid:checks.report()})
                 with self.lock:
                     ids = [uid, *self.ids]
-                    elapsed = time.monotonic()-start
-                    summary.update(dbSeconds=round(elapsed,3), seconds=round(elapsed+meta["captureSeconds"],3))
+                    elapsed = time.monotonic()-job.start
+                    summary.update(stages=job.timings(), dbSeconds=round(elapsed,3), seconds=round(elapsed+meta["captureSeconds"],3))
                     self._write(**{"export/"+uid:summary, "last/"+model_id:uid, "history":ids})
                     self.ids = ids
                 return summary
@@ -232,14 +330,16 @@ class Repository:
             file = self.files/(uid+".ifc")
             if file.is_file() and record.get("sha256")==sha(file):
                 return file
-            start = time.monotonic()
+            job = Job(record["name"])
+            job.report("publish", "Pubblicazione IFC")
             with self.lock:
-                self.active["publish"]=(record["name"],"Pubblicazione IFC",start)
+                self.active["publish"] = job
             tmp = self.stage/(uid+"-publishing.ifc")
             try:
-                native("publish", self.models/record["snapshot"], tmp)
+                native("publish", self.models/record["snapshot"], tmp, job=job)
+                job.report("publish_commit", "Salvataggio file IFC")
                 record.update(sha256=sha(tmp), ifcBytes=tmp.stat().st_size,
-                              ifcSeconds=round(time.monotonic()-start,3))
+                              ifcSeconds=round(time.monotonic()-job.start,3))
                 os.replace(tmp,file)
                 self._write(**{"export/"+uid:record})
                 return file

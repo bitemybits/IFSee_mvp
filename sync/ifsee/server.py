@@ -13,6 +13,7 @@ import shutil
 import time
 from urllib.parse import urlsplit
 
+from . import __version__
 from .capture import encode
 from .quality import csv_report
 from .store import APP
@@ -35,10 +36,41 @@ def pending(root):
             info = read_json(part/"header.json")
             elapsed = time.time()-datetime.fromisoformat(info["startedAt"]).timestamp()
             if elapsed > 0 and time.time()-part.stat().st_mtime < 12*3600:
-                jobs.append(dict(name=info["name"], elapsed=round(elapsed,3), phase="Lettura Revit"))
+                jobs.append(dict(name=info["name"], elapsed=round(elapsed,3), stage="capture", phase="Lettura Revit", done=0, total=None))
         except (OSError, KeyError, ValueError, TypeError):
             continue
     return jobs
+
+
+class CapturedRows:
+    """Fix2 records the count alongside the spool. Older captures use a bounded scan."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.path = folder/"elements.ndjson"
+
+    def __len__(self):
+        # Match the immutable queue ID, never a different model's most recent log.
+        diagnostics = self.folder.parent.parent/"diagnostics"
+        try:
+            for path in diagnostics.glob("capture-*-"+self.folder.stem+".log"):
+                with path.open("rb") as stream:
+                    for line in stream:
+                        match = re.search(rb"\bSUMMARY captured=(\d{1,12})\b", line)
+                        if match:
+                            return int(match[1])
+        except OSError:
+            pass  # Logging is optional. Count nonblank lines without parsing their geometry.
+        with self.path.open("rb") as raw:
+            if raw.read(3) != b"\xef\xbb\xbf":
+                raw.seek(0)
+            return sum(1 for line in raw if not line.isspace())
+
+    def __iter__(self):
+        with self.path.open("r", encoding="utf-8-sig") as raw:
+            for line in raw:
+                if not line.isspace():
+                    yield json.loads(line)
 
 
 def ingest_next(repo, inbox):
@@ -51,8 +83,7 @@ def ingest_next(repo, inbox):
     try:
         meta = read_json(incoming/"meta.json")
         name = meta["name"]
-        with (incoming/"elements.ndjson").open("r",encoding="utf-8-sig") as raw:
-            repo.ingest(meta, (json.loads(s) for s in raw if s.strip()), incoming.stem)
+        repo.ingest(meta, CapturedRows(incoming), incoming.stem)
     except Exception as exc:
         logging.exception("Acquisizione sospesa: %s", incoming.stem)
         repo.failure(name, str(exc)[:360])
@@ -137,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             f = APP/"web"/STATIC[path]
             return self.send(f.read_bytes(),mime=HTTP_TYPES[f.suffix]+"; charset=utf-8")
         if path == "/api/health":
-            return self.send(dict(app="IFSee", ok=True))
+            return self.send(dict(app="IFSee", ok=True, version=__version__))
         if path == "/api/exports":
             data = repo.summary()
             if self.server.inbox:

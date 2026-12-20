@@ -16,3 +16,5 @@ diagnostics/
 *.log
 *.rvt
 *.rfa
+
+/artifacts/

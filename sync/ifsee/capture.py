@@ -62,7 +62,7 @@ def header(meta):
     return {l["key"] for l in meta["links"] if l["loaded"]}
 
 
-def normalize(raw, model, links):
+def normalize(raw, model, links, *, encoded=False):
     row = {k: string(raw[k], required=k in ("uid", "key", "ifcClass"))
            for k in ("key", "uid", "source", "name", "type", "level", "ifcClass")}
     if row["source"] and row["source"] not in links:
@@ -96,8 +96,10 @@ def normalize(raw, model, links):
     origin = [float(min(verts[i::3])) for i in range(3)]
     row["origin"] = origin
     shape = dict(vertices=[round(v - origin[i % 3], 9) for i, v in enumerate(verts)], indices=faces)
-    row["shape"] = digest(shape)
-    return row, shape
+    # The hash and the compressed catalog value must use identical canonical bytes.
+    payload = encode(shape)
+    row["shape"] = hashlib.sha256(payload).hexdigest()
+    return row, payload if encoded else shape
 
 
 def public(row, shape):

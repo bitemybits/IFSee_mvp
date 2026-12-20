@@ -118,11 +118,67 @@ function list(){
     if (el.dataset.record === focused) el.focus({preventScroll:true});
   }
 }
-function status(data){
-  active = data.active || [];
+// Each stage has its own denominator. Only the clocks advance between server samples.
+const jobAreas = [$('active'), $('mobile-active')];
+const jobTemplate = $('job').content;
+jobTemplate.querySelector('[data-icon]').outerHTML = icon('timer');
+function stopwatch(seconds){
+  const s = Math.max(0, Math.floor(seconds));
+  const pad = n => String(n).padStart(2,'0');
+  return (s >= 3600 ? Math.floor(s/3600) + ':' : '') + pad(Math.floor(s/60)%60) + ':' + pad(s%60);
+}
+function jobCard(card, job){
+  const {done, total, detail, idleSeconds} = job;
+  const phase = job.phase || 'Sincronizzazione';
+  const hasDone = Number.isSafeInteger(done) && done >= 0;
+  const known = hasDone && Number.isSafeInteger(total) && total > 0 && done <= total;
+  const name = card.querySelector('strong');
+  name.textContent = name.title = job.name || '';
+  const label = card.querySelector('.if-stage span');
+  if (label.textContent !== phase) label.textContent = phase;
+  card.querySelector('.if-stage b').textContent = known ? Math.floor(100 * done / total) + '%' : '';
+  const track = card.querySelector('.if-track');
+  track.setAttribute('aria-label', name.textContent + ' · ' + phase);
+  const counts = card.querySelector('.if-counts');
+  counts.hidden = !known && !(hasDone && done > 0);
+  if (known){
+    const left = total - done;
+    counts.firstElementChild.textContent = `${num(done)} di ${num(total)} ${total === 1 ? 'elemento' : 'elementi'}`;
+    counts.lastElementChild.textContent = left === 1 ? '1 rimanente' : num(left) + ' rimanenti';
+    track.setAttribute('aria-valuemax', total);
+    track.setAttribute('aria-valuenow', done);
+    track.setAttribute('aria-valuetext', `${counts.firstElementChild.textContent}, ${counts.lastElementChild.textContent} in questa fase`);
+    track.firstElementChild.style.width = (100 * done / total) + '%';
+  } else {
+    counts.firstElementChild.textContent = counts.hidden ? '' : done === 1 ? '1 elemento elaborato' : num(done) + ' elementi elaborati';
+    counts.lastElementChild.textContent = '';
+    for (const attr of ['aria-valuemax', 'aria-valuenow', 'aria-valuetext']) track.removeAttribute(attr);
+    track.firstElementChild.style.width = '';
+  }
+  const info = card.querySelector('.if-detail');
+  info.hidden = !detail;
+  info.textContent = info.title = detail || '';
+  const last = card.querySelector('.if-last-update');
+  last.hidden = !Number.isFinite(idleSeconds) || idleSeconds <= 30;
+  last.textContent = last.hidden ? '' : 'Ultimo aggiornamento ' + num(Math.floor(idleSeconds)) + ' s fa';
+  track.classList.toggle('is-stale', !last.hidden);
+}
+function renderJobs(jobs){
+  active = jobs;
   activeAt = performance.now();
-  $('active').innerHTML = active.map((a,i) =>
-    `<div class="if-job"><b data-elapsed="${i}"></b><strong>${esc(a.name)}</strong><span>${esc(a.phase || 'Sincronizzazione')}</span></div>`).join('');
+  for (const area of jobAreas){
+    area.hidden = !active.length;
+    while (area.childElementCount > active.length) area.lastElementChild.remove();
+    active.forEach((job, index) => {
+      if (!area.children[index]) area.append(jobTemplate.cloneNode(true));
+      jobCard(area.children[index], job);
+    });
+  }
+  $('empty-title').textContent = active.length ? 'Sincronizzazione in corso' : 'Prima sincronizzazione';
+  $('empty-desc').hidden = active.length > 0;
+}
+function status(data){
+  renderJobs(data.active || []);
   const nextErrors = data.errors || [];
   if (JSON.stringify(errors) !== JSON.stringify(nextErrors)){
     errors = nextErrors;
@@ -133,19 +189,19 @@ function status(data){
   }
   $('mobile-status').textContent = !errors.length ? '' :
     errors.length === 1 ? '1 errore nel registro' : `${num(errors.length)} errori nel registro`;
-  $('empty-title').textContent = active.length ? 'Sincronizzazione in corso' : 'Prima sincronizzazione';
-  $('empty-desc').hidden = active.length > 0;
   tick();
 }
 function tick(){
-  for(const el of $('active').querySelectorAll('[data-elapsed]')){
-    const elapsed = Number(active[el.dataset.elapsed]?.elapsed || 0) + (performance.now() - activeAt) / 1000;
-    el.textContent = elapsed.toFixed(1).replace('.',',') + ' s';
-    if (el.dataset.elapsed === '0'){
-      $('mobile-status').textContent = (active[0].phase || 'Sync')+' · '+el.textContent;
-      if (!$('empty').hidden) $('empty-title').textContent = 'Sincronizzazione · '+el.textContent;
+  const delta = (performance.now() - activeAt) / 1000;
+  active.forEach((job, index) => {
+    const total = 'Totale ' + stopwatch(Number(job.elapsed || 0) + delta);
+    const stage = Number.isFinite(job.stageSeconds) ? 'Fase ' + stopwatch(job.stageSeconds + delta) : '';
+    for (const area of jobAreas){
+      const clocks = area.children[index].querySelector('.if-clocks');
+      if (clocks.children[1].textContent !== total) clocks.children[1].textContent = total;
+      if (clocks.children[2].textContent !== stage) clocks.children[2].textContent = stage;
     }
-  }
+  });
   if (downloads.has(selectedId)){
     const run = (performance.now() - downloads.get(selectedId)) / 1000;
     $('download').lastElementChild.textContent = `IFC · ${run.toFixed(1).replace('.',',')} s`;
@@ -157,7 +213,7 @@ function connected(online){
   $('alert').hidden = online;
   if (!online){
     $('alert').textContent = 'Nessuna connessione al servizio IFSee. Avvia il server locale per aggiornare il registro.';
-    $('active').replaceChildren();
+    renderJobs([]);
     $('mobile-status').textContent = '';
   }
 }
@@ -294,6 +350,8 @@ function details(){
          ['Totale Revit → DB',sec(r.seconds)],['Pubblicazione IFC',r.ifcSeconds == null ? 'Su richiesta' : sec(r.ifcSeconds)],
          ['Dimensione IFC',size(r.ifcBytes)]])}
      <p>${r.demo ? 'La demo usa dati sintetici e non misura il lavoro in Revit. ' : ''}La pubblicazione avviene al primo download della versione e ha un tempo separato.</p>
+     ${Array.isArray(r.stages) && r.stages.length ? '<h3>Tempi per fase dopo Revit</h3>' +
+       rows(r.stages.map(s => [s.phase,sec(s.seconds)])) : ''}
      <h3>Link Revit · ${num(loaded(r))} / ${num(pk.length)}</h3>
      ${pk.length ? rows(pk.map((link,i) => [`${i+1}. ${link.name || link.key}`, link.loaded ?
         (link.workshared ? 'Caricato · Condiviso' : 'Caricato') : 'Non caricato'])) : '<p>Nessun modello collegato.</p>'}
@@ -311,6 +369,8 @@ function guide(){
     <h3>Quale versione viene salvata?</h3>
     <p>IFSee legge il modello aperto e i link caricati, senza scrivere sul centrale. Ogni sincronizzazione completata crea una versione distinta in RocksDB sul computer locale.</p>
     <p>Usa il registro di lavoro su <a href="http://127.0.0.1:8741/">127.0.0.1:8741</a>. La demo mostra un modello di esempio in un archivio separato.</p>
+    <h3>Come leggere l’avanzamento</h3>
+    <p>La barra e gli elementi rimanenti si riferiscono alla fase in corso. Il conteggio riparte a ogni fase, per esempio quando inizia la verifica. Se il totale è ancora sconosciuto, la barra resta senza percentuale.</p>
     <p>Il tempo Revit → DB include l’acquisizione e il salvataggio. La generazione del file IFC viene misurata separatamente.</p>`);
 }
 function updateDownload(){

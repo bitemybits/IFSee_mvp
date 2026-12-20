@@ -45,11 +45,11 @@
         </label>
       </div>
       <div id="if-history-body">
-        <div id="if-active"></div>
+        <div id="if-active" aria-label="Operazioni in corso" role="region" hidden></div>
         <div id="if-errors"></div>
         <div id="if-list"><p class="if-placeholder">Lettura del registro…</p></div>
       </div>
-      <div class="if-storage"><i data-icon="database"></i><span>RocksDB</span><span id="if-model-count"></span></div>
+      <div class="if-storage"><i data-icon="database"></i><span>RocksDB · Sync 0.4.1</span><span id="if-model-count"></span></div>
     </aside>
     <button id="if-shade" aria-label="Chiudi cronologia" tabindex="-1"></button>
     <main class="if-main">
@@ -57,6 +57,7 @@
         <button id="if-history-open" aria-controls="if-history" aria-expanded="false"><i data-icon="history"></i>Cronologia<i data-icon="down"></i></button>
         <span id="if-mobile-status"></span>
       </div>
+      <div id="if-mobile-active" aria-label="Operazioni in corso" role="region" hidden></div>
       <div id="if-alert" class="if-alert" role="alert" hidden></div>
       <section id="if-empty" hidden>
         <div class="if-motif"><i data-icon="box"></i></div>
@@ -88,6 +89,17 @@
       </section>
     </main>
   </div>
+  <template id="if-job">
+    <div class="if-job">
+      <strong></strong>
+      <div class="if-stage"><span aria-live="polite"></span><b></b></div>
+      <div class="if-track" role="progressbar"><i></i></div>
+      <div class="if-counts"><span></span><b></b></div>
+      <div class="if-detail"></div>
+      <div class="if-clocks"><i data-icon="timer"></i><span></span><span></span></div>
+      <div class="if-last-update"></div>
+    </div>
+  </template>
   <dialog class="if-dialog" id="if-dialog" aria-labelledby="if-dialog-title">
     <div class="if-dialog-head">
       <h2 id="if-dialog-title"></h2>

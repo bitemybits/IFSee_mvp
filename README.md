@@ -1,8 +1,10 @@
 # IFSee
 
-## IFSee Sync 0.4.0 preview · Capture Fix2
+## IFSee Sync 0.4.1 preview · Live progress
 
 [Download the offline demo](https://raw.githubusercontent.com/bitemybits/IFSee_mvp/main/demo/IFSee-Demo.html) · [View the demo file](demo/IFSee-Demo.html) · [Sync source and setup](sync/README.md) · [Capture diagnostics](sync/FIX2.md)
+
+The local dashboard shows the current operation, sampled element, processed and remaining counts per stage, and total and stage times. **Dettagli** shows how long each stage took. The [offline update for existing Sync installations](sync/README.md#aggiornamento-di-uninstallazione-esistente) keeps the Capture Fix2 add-in and the existing database.
 
 Save the HTML file and open it locally in a modern browser. The Italian dashboard includes three synthetic revisions of Padiglione Léman. Try a section cut, locate missing properties with **Screener**, or download a revision as IFC4 and its issues as CSV. The recorded times cover the demo data only.
 

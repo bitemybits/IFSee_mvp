@@ -1,6 +1,6 @@
-# IFSee Sync 0.4.0 · anteprima locale
+# IFSee Sync 0.4.1 · anteprima locale
 
-Crea una cronologia IFC4 su una postazione Windows x64 a partire da Revit 2025 o 2026. Il comando **IFSee Sync** funziona in parallelo al vecchio **Export & Verify**. Non modifica l'installazione precedente, i suoi database o la sua configurazione IDS. La versione del servizio resta 0.4.0-preview.1. Il comando Revit include Capture Fix2 (0.4.0.2).
+Crea una cronologia IFC4 su una postazione Windows x64 a partire da Revit 2025 o 2026. Il comando **IFSee Sync** funziona in parallelo al vecchio **Export & Verify**. Non modifica l'installazione precedente, i suoi database o la sua configurazione IDS. La versione del servizio è 0.4.1-preview.1. Il comando Revit include Capture Fix2 (0.4.0.2).
 
 [Demo HTML senza installazione](../demo/IFSee-Demo.html) · [Diagnostica Fix2](FIX2.md) · [Prove](TEST.md)
 
@@ -24,7 +24,14 @@ Se Revit si trova in un percorso personalizzato, aggiungi ad esempio `"-p:RevitD
 
 ## Aggiornamento di un'installazione esistente
 
-Chiudi Revit e avvia **Ripara.cmd** per aggiornare il comando mantenendo il servizio 0.4.0-preview.1 e la cronologia. **Check.cmd** verifica le registrazioni e individua il log più recente. Se il comando rileva errori che richiedono di escludere elementi o collegamenti, puoi annullare prima di inviare una versione incompleta. Verifica separatamente gli avvisi per workset chiusi e collegamenti non caricati.
+Per aggiornare solo il servizio 0.4.0-preview.1 e la dashboard, usa lo ZIP **IFSee-Sync-0.4.1-preview.1-Windows-Update**. Per generarlo dai sorgenti, esegui `python packaging/build_update.py` da `sync` con Python 3.12. Lo ZIP si trova in `artifacts`. L'aggiornamento usa il runtime già installato e lascia invariati il comando Revit, la coda, il profilo e lo storico.
+
+1. Attendi che la versione appaia in Cronologia e che tutti i download IFC siano terminati. Evita nuove acquisizioni durante l'aggiornamento.
+2. Premi **Ctrl+C** nelle console di Sync e della demo. Attendi la chiusura del servizio. Chiudere la pagina del browser lascia il servizio in esecuzione.
+3. Estrai tutto lo ZIP in una cartella separata e avvia **Update.cmd**. Lo script controlla i processi e la coda e conserva la versione precedente dell'applicazione.
+4. Avvia `%LOCALAPPDATA%\IFSee\Sync\start.cmd`. Controlla la dicitura **Sync 0.4.1** nella cronologia. La barra si attiva alla sincronizzazione successiva. Per ripristinare il software precedente, ripeti i primi due passi e avvia **Rollback.cmd**. Vedi le [istruzioni](packaging/update/README.txt).
+
+Per aggiornare solo il comando Revit, chiudi Revit e avvia **Ripara.cmd** dopo aver compilato la DLL. Il servizio e la cronologia restano invariati. **Check.cmd** verifica le registrazioni e individua il log più recente. Se il comando rileva errori che richiedono di escludere elementi o collegamenti, puoi annullare prima di inviare una versione incompleta. Verifica separatamente gli avvisi per workset chiusi e collegamenti non caricati.
 
 ## Primo avvio
 
@@ -37,6 +44,14 @@ Chiudi Revit e avvia **Ripara.cmd** per aggiornare il comando mantenendo il serv
 Il server rimane in esecuzione nella finestra del terminale. Ctrl+C lo arresta al termine del lavoro in corso. Per riaprirlo usa `%LOCALAPPDATA%\IFSee\Sync\start.cmd`. La cronologia vuota al primo avvio normale è prevista. Le tre versioni di esempio sono solo nella demo.
 
 Se il percorso di Revit è personalizzato usa `.\Install.ps1 -Years 2025,2026` nella cartella estratta. Per installare solo il servizio usa `.\Install.ps1 -NoBridge`. I requisiti, i collegamenti e le prove reali da eseguire sono nella [guida al comando](bridge/README.md).
+
+## Avanzamento in tempo reale
+
+La scheda in Cronologia mostra la fase, la classe e il nome dell’ultimo elemento segnalato, la percentuale, gli elementi elaborati e quelli rimanenti **per la fase in corso**. In un aggiornamento di una sola porta, la fase di modifica conta una porta. La verifica successiva controlla di nuovo tutti gli elementi salvati. La barra riparte da zero al cambio di fase. Gli elementi hanno complessità diverse e il conteggio non stima il tempo residuo.
+
+Finché Revit acquisisce il modello, il totale è sconosciuto. Lo stesso vale per operazioni come la copia del database e la validazione dello schema. In questi casi la barra scorre senza percentuale. Dopo l’acquisizione il servizio legge il conteggio dal log Fix2 della stessa operazione oppure conta le righe del file acquisito. Durante un lavoro la dashboard controlla lo stato ogni 1,2 secondi circa. Dopo 30 secondi senza nuovi dati indica da quanto tempo manca un aggiornamento. **Dettagli** conserva i tempi per fase per le nuove versioni.
+
+Il catalogo riutilizza i byte JSON della geometria per il calcolo dell’impronta e la compressione. Le scritture di contenuti immutabili sono raggruppate. Il servizio verifica la compatibilità prima di copiare il database e omette le mesh invariate dalle modifiche. Ogni copia nuova o aggiornata viene riaperta e verificata integralmente prima di diventare visibile.
 
 ## Cosa misurano i contatori
 
